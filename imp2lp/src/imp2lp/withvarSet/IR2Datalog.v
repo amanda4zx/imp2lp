@@ -702,6 +702,25 @@ Section WithContext'.
         + assumption.
       - assumption.
     Qed.
+    Lemma mk_clause_interp_inv : forall ctx R e1 es nf,
+        clause.interp ctx (mk_clause' R (e1 :: es)) nf ->
+        exists v vs,
+          nf.(normal_fact.rel) = R /\
+            nf.(normal_fact.args) = v :: vs /\
+            expr.interp ctx e1 v /\
+            Forall2 (expr.interp ctx) es vs.
+    Proof.
+      intros ctx R e1 es nf H. unfold clause.interp in H. destruct H as [Hrel Hargs].
+      cbn [mk_clause' clause.rel clause.args] in Hrel, Hargs.
+      inversion Hargs; subst.
+      lazymatch goal with
+      | H1 : expr.interp ctx e1 ?v, H2 : Forall2 (expr.interp ctx) es ?vs |- _ =>
+          exists v, vs
+      end.
+      repeat split; try assumption.
+      all: symmetry; assumption.
+    Qed.
+
     Lemma init_rule_interp_inv : forall rl0 nf l,
         match rl0 with
         | rule.impl [ concl ] [] =>
@@ -795,7 +814,90 @@ Section WithContext'.
           * constructor.
         + constructor.
       - (* time 0, a block rule: impossible, they conclude at a successor time *)
-        admit.
+        exfalso.
+        destruct Hcases as [ Hasgn_rule | [ Hmut | Hflow_rule ] ].
+        + (* a module rule concludes an auxiliary relation *)
+          destruct Hasgn_rule as [x0 [n [m [rl0 [Hn [Hm [Hin0 ->]]]]]]].
+          destruct Hwf as [_ Hblkwf]. specialize (Hblkwf _ _ Hblk).
+          destruct Hblkwf as [_ [Hasgn _]].
+          specialize (Hasgn _ _ _ Hm Hn). destruct Hasgn as [[Hmwf _] _].
+          rewrite Forall_forall in Hmwf. specialize (Hmwf _ Hin0).
+          unfold concl_aux_arity_ok in Hmwf.
+          destruct rl0 as [concls0 hyps1 | ]; cbn in Hmwf, Hi; [ | contradiction ].
+          destruct concls0 as [ | c0 [ | ] ]; cbn in Hmwf, Hi; try contradiction.
+          destruct c0 as [crel0 cargs0]; cbn in Hmwf.
+          destruct crel0 as [ g1 | a1 ]; [ contradiction | ].
+          apply rule_impl_interp_inv in Hi.
+          destruct Hi as [ctx' [fs0 [Hc _]]].
+          apply lower_clause_interp_inv in Hc.
+          destruct Hc as [tv [ws [Hrel _]]].
+          cbn [clause.rel lower_rel normal_fact.rel] in Hrel.
+          eapply glob_aux_disj. exact Hrel.
+        + (* the update rule concludes at a successor time *)
+          destruct Hmut as [x0 [n [Hn ->]]].
+          apply rule_impl_interp_inv in Hi.
+          destruct Hi as [ctx' [fs0 [Hc _]]].
+          unfold clause.interp in Hc. destruct Hc as [_ Hargs].
+          cbn [mk_mut_update_rule mk_clause' clause.args] in Hargs.
+          inversion Hargs; subst.
+          lazymatch goal with
+          | Hop : expr.interp ctx' (one_plus time) ?tv |- _ =>
+              apply interp_one_plus in Hop; destruct Hop as [n0 [Heq _]];
+              discriminate Heq
+          end.
+        + (* the flow rules conclude at a successor time *)
+          destruct blk as [asgns fl]. cbn [dblock_fl] in Hflow_rule.
+          destruct fl as [ k | q k1 k2 | ]; cbn [lower_flow] in Hflow_rule.
+          * destruct Hflow_rule as [<- | []].
+            apply rule_impl_interp_inv in Hi.
+            destruct Hi as [ctx' [fs0 [Hc _]]].
+            unfold clause.interp in Hc. destruct Hc as [_ Hargs].
+            cbn [mk_blk_active_clause mk_clause' clause.args] in Hargs.
+            inversion Hargs; subst.
+            lazymatch goal with
+            | Hop : expr.interp ctx' (one_plus time) ?tv |- _ =>
+                apply interp_one_plus in Hop; destruct Hop as [n0 [Heq _]];
+                discriminate Heq
+            end.
+          * apply in_app_or in Hflow_rule. destruct Hflow_rule as [Hin1 | Hin1].
+            -- rewrite in_map_iff in Hin1. destruct Hin1 as [rl0 [<- Hin1]].
+               destruct Hwf as [_ Hblkwf]. specialize (Hblkwf _ _ Hblk).
+               destruct Hblkwf as [_ [_ Hflowwf]]. cbn [dblock_fl] in Hflowwf.
+               destruct Hflowwf as [[Hmwf _] _].
+               rewrite Forall_forall in Hmwf. specialize (Hmwf _ Hin1).
+               unfold concl_aux_arity_ok in Hmwf.
+               destruct rl0 as [concls0 hyps1 | ]; cbn in Hmwf, Hi; [ | contradiction ].
+               destruct concls0 as [ | c0 [ | ] ]; cbn in Hmwf, Hi; try contradiction.
+               destruct c0 as [crel0 cargs0]; cbn in Hmwf.
+               destruct crel0 as [ g1 | a1 ]; [ contradiction | ].
+               apply rule_impl_interp_inv in Hi.
+               destruct Hi as [ctx' [fs0 [Hc _]]].
+               apply lower_clause_interp_inv in Hc.
+               destruct Hc as [tv [ws [Hrel _]]].
+               cbn [clause.rel lower_rel normal_fact.rel] in Hrel.
+               eapply glob_aux_disj. exact Hrel.
+            -- cbn in Hin1. destruct Hin1 as [<- | [<- | []]];
+                 apply rule_impl_interp_inv in Hi;
+                 destruct Hi as [ctx' [fs0 [Hc _]]];
+                 unfold clause.interp in Hc; destruct Hc as [_ Hargs];
+                 cbn [mk_blk_active_clause mk_clause' clause.args] in Hargs;
+                 inversion Hargs; subst;
+                 lazymatch goal with
+                 | Hop : expr.interp ctx' (one_plus time) ?tv |- _ =>
+                     apply interp_one_plus in Hop; destruct Hop as [n0 [Heq _]];
+                     discriminate Heq
+                 end.
+          * destruct Hflow_rule as [<- | []].
+            apply rule_impl_interp_inv in Hi.
+            destruct Hi as [ctx' [fs0 [Hc _]]].
+            unfold clause.interp in Hc. destruct Hc as [_ Hargs].
+            cbn [mk_clause' clause.args] in Hargs.
+            inversion Hargs; subst.
+            lazymatch goal with
+            | Hop : expr.interp ctx' (one_plus time) ?tv |- _ =>
+                apply interp_one_plus in Hop; destruct Hop as [n0 [Heq _]];
+                discriminate Heq
+            end.
       - (* time S ts, an init rule: impossible, it concludes at time 0 *)
         exfalso.
         destruct Hwf as [Hinit _].
@@ -819,7 +921,106 @@ Section WithContext'.
           as [c [g0 [vs [ctx' [-> [Hcrel [Hnfrel [Hnfargs _]]]]]]]].
         cbn [normal_fact.args] in Hnfargs. discriminate.
       - (* time S ts, a block rule *)
-        admit.
+        destruct Hcases as [ Hasgn_rule | [ Hmut | Hflow_rule ] ].
+        + (* a module rule concludes an auxiliary relation: impossible here *)
+          exfalso.
+          destruct Hasgn_rule as [x0 [n [m [rl0 [Hn [Hm [Hin0 ->]]]]]]].
+          destruct Hwf as [_ Hblkwf]. specialize (Hblkwf _ _ Hblk).
+          destruct Hblkwf as [_ [Hasgn _]].
+          specialize (Hasgn _ _ _ Hm Hn). destruct Hasgn as [[Hmwf _] _].
+          rewrite Forall_forall in Hmwf. specialize (Hmwf _ Hin0).
+          unfold concl_aux_arity_ok in Hmwf.
+          destruct rl0 as [concls0 hyps1 | ]; cbn in Hmwf, Hi; [ | contradiction ].
+          destruct concls0 as [ | c0 [ | ] ]; cbn in Hmwf, Hi; try contradiction.
+          destruct c0 as [crel0 cargs0]; cbn in Hmwf.
+          destruct crel0 as [ g1 | a1 ]; [ contradiction | ].
+          apply rule_impl_interp_inv in Hi.
+          destruct Hi as [ctx' [fs0 [Hc _]]].
+          apply lower_clause_interp_inv in Hc.
+          destruct Hc as [tv [ws [Hrel _]]].
+          cbn [clause.rel lower_rel normal_fact.rel] in Hrel.
+          eapply glob_aux_disj. exact Hrel.
+        + (* the update rule for a mutable variable *)
+          destruct Hmut as [x0 [n [Hn ->]]].
+          apply rule_impl_interp_inv in Hi.
+          destruct Hi as [ctx' [fs0 [Hc [Hhyps ->]]]].
+          unfold clause.interp in Hc. destruct Hc as [Hrel Hargs].
+          cbn [mk_mut_update_rule mk_clause' clause.rel clause.args
+                 normal_fact.rel normal_fact.args] in Hrel, Hargs.
+          assert (g = mut_rel x0) by (symmetry; apply glob_rel'_inj; exact Hrel).
+          subst g.
+          (* conclusion: mut_x at the successor time *)
+          inversion Hargs; subst.
+          lazymatch goal with
+          | Hop : expr.interp ctx' (one_plus time) _ |- _ =>
+              apply interp_one_plus in Hop; destruct Hop as [t [Heqt Htime]];
+              injection Heqt as Heqt; subst t
+          end.
+          lazymatch goal with
+          | Hvals : Forall2 (expr.interp ctx') (mut_args n) us |- _ =>
+              pose proof Hvals as Hvalsc
+          end.
+          (* the two hypotheses of the update rule *)
+          inversion Hhyps; subst.
+          lazymatch goal with
+          | Hca : clause.interp ctx' (mk_clause' (aux_rel' b (Some x0) 0) _) ?nfa,
+            Hrest : Forall2 _ [ mk_blk_active_clause b time ] ?fsb |- _ =>
+              apply mk_clause_interp_inv in Hca;
+              destruct Hca as [ta [wsa [Hrela [Hargsa [Hta Hvalsa]]]]];
+              inversion Hrest; subst
+          end.
+          lazymatch goal with
+          | Hcb : clause.interp ctx' (mk_blk_active_clause b time) ?nfb |- _ =>
+              unfold mk_blk_active_clause in Hcb;
+              apply mk_clause_interp_inv in Hcb;
+              destruct Hcb as [tb [wsb [Hrelb [Hargsb [Htb Hvalsb]]]]];
+              inversion Hvalsb; subst
+          end.
+          assert (ta = DVNat ts) by (eapply expr.interp_det; eassumption).
+          assert (tb = DVNat ts) by (eapply expr.interp_det; eassumption).
+          subst ta tb.
+          assert (wsa = us) by (eapply Forall2_interp_det; eassumption). subst wsa.
+          inversion Hall as [ | ? ? Hda Hrest3 ]; subst.
+          inversion Hrest3 as [ | ? ? Hdb _ ]; subst.
+          (* the module that computes this variable *)
+          pose proof Hwf as Hwf'. destruct Hwf' as [_ Hblkwf].
+          pose proof Hblkwf as Hblkwf'. specialize (Hblkwf' _ _ Hblk).
+          destruct Hblkwf' as [Hlen _].
+          destruct (nth_error (dblock_asgns blk) x0) as [m | ] eqn:Em.
+          2:{ exfalso. apply nth_error_None in Em.
+              assert (x0 < List.length var_ar)
+                by (apply nth_error_Some; congruence). lia. }
+          pose proof (lower_rules_sound _ _ _ Hwf _ Hda) as Hmod.
+          lazymatch type of Hda with
+          | pftree _ _ (fact.normal ?nfa) =>
+              destruct nfa as [nfarel nfaargs]
+          end.
+          cbn [normal_fact.rel normal_fact.args] in Hrela, Hargsa, Hmod.
+          subst nfarel nfaargs.
+          cbn [normal_fact.rel normal_fact.args] in Hmod.
+          unfold module_of in Hmod. rewrite Hblk, Em in Hmod.
+          (* the block was active at [ts] *)
+          lazymatch type of Hdb with
+          | pftree _ _ (fact.normal ?nfb) =>
+              destruct nfb as [nfbrel nfbargs]
+          end.
+          cbn [normal_fact.rel normal_fact.args] in Hrelb, Hargsb.
+          subst nfbrel nfbargs.
+          pose proof (IHts (blk_rel b) [] Hdb) as Hblkfact.
+          (* assemble the IR step *)
+          cbn [dprog_impl dblocks_impl] in *.
+          exists b, blk. split; [ exact Hblkfact | split; [ exact Hblk | right ] ].
+          unfold mk_asgns_db. exists x0, m, us. split; [ exact Em | ].
+          split; [ | reflexivity ].
+          eapply pftree.weaken_hyp; [ exact Hmod | ].
+          intros f Hf. destruct f as [nf0 | mf0]; cbn [glob_at] in Hf;
+            [ | contradiction ].
+          destruct nf0 as [r0 args0].
+          cbn [normal_fact.rel normal_fact.args] in Hf.
+          destruct r0 as [g0 | a0]; [ | contradiction ].
+          apply IHts in Hf. exact Hf.
+        + (* the flow rules *)
+          admit.
     Admitted.
 
     Lemma lower_dprog_complete :
