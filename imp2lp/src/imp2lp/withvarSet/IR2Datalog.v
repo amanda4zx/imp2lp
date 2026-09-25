@@ -1248,7 +1248,7 @@ Section WithContext'.
             cbn [mk_flow_db dblock_fl].
             assert (g = terminate_rel) by (apply glob_rel'_inj; exact Hrel).
             subst g. reflexivity.
-    Admitted.
+    Qed.
 
     Lemma lower_dprog_complete :
       forall (var_ar : list nat) aux (pr : dprog),
