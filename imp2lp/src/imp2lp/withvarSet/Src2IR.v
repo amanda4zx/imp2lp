@@ -205,7 +205,8 @@ Section WithMap.
           ([ mk_rule (mk_clause (aux_rel out) r')
                ([ mk_clause (aux_rel e1_out) args1;
                   mk_clause (aux_rel e2_out) args2 ] ++
-                  flat_map (fun '(p', hyps) => [ mk_clause (aux_rel true_out) [p'] ] ++ hyps) ps');
+                  flat_map (fun '(p', hyps) => [ mk_clause (aux_rel true_out) [p'] ] ++ hyps) ps' ++
+                  hyps);
              mk_rule (mk_clause (aux_rel true_out) [expr.app (fnB (fn_BLit true)) []]) [] ] ++
              rls1 ++ rls2,
             out2')
@@ -2360,6 +2361,13 @@ Section WithMap.
         | rewrite Helem1, Helem2; apply tenv_extends_put2
         | eassumption | exact Htenv | eassumption | exact Hvenv
         | exact Hms | exact Hme | eassumption | exact Hpred | exact Htrue | ].
+      edestruct clauses_hold_facts
+        with (ctx := row_ctx (row_ctx (store_ctx g_str) x2 rv2) x1 rv1)
+             (cs := snd (lower_rexpr (RRecord el)))
+        as [fs0 [Hfs01 Hfs02]].
+      { rewrite lower_rexpr_concat.
+        eapply lower_rexpr_cols_hyps;
+          [ exact Hcolsr | eassumption | exact Hms | eassumption ]. }
       eapply mk_rule_derives
         with (ctx := row_ctx (row_ctx (store_ctx g_str) x2 rv2) x1 rv1)
              (fs := {| normal_fact.rel := aux_rel (S (S out));
@@ -2367,7 +2375,8 @@ Section WithMap.
                         map (fun p => atomic_dvalue (snd p)) rv1 |}
                       :: {| normal_fact.rel := aux_rel (S out1);
                            normal_fact.args :=
-                             map (fun p => atomic_dvalue (snd p)) rv2 |} :: fs).
+                             map (fun p => atomic_dvalue (snd p)) rv2 |}
+                      :: fs ++ fs0).
       + rewrite <- Hrls. left. reflexivity.
       + unfold clause.interp.
         cbn [mk_clause clause.rel clause.args normal_fact.rel normal_fact.args
@@ -2380,20 +2389,24 @@ Section WithMap.
       + cbn [app]. apply Forall2_cons.
         * unfold row_ctx. apply vars_clause_interp;
             [ apply access_var_inj | exact Hargs1 | assumption ].
-        * apply Forall2_cons; [ | exact Hfs1 ].
-          unfold row_ctx. apply vars_clause_interp_other;
-            [ intros a b Heq; injection Heq as Heq; contradiction
-            | apply access_var_inj | exact Hargs2 | assumption ].
+        * apply Forall2_cons.
+          -- unfold row_ctx. apply vars_clause_interp_other;
+               [ intros a b Heq; injection Heq as Heq; contradiction
+               | apply access_var_inj | exact Hargs2 | assumption ].
+          -- apply Forall2_app; [ exact Hfs1 | exact Hfs01 ].
       + apply Forall_cons.
         * eapply interp_incl;
             [ rewrite <- Hrls; apply incl_tl, incl_tl, incl_appl, incl_refl | ].
           eapply IHe1; [ exact Hety1 | exact Ee1 | ].
           rewrite Hs1. exact (row_in_lower_value _ _ _ Hwfr1 Hv1ty Hv1).
-        * apply Forall_cons; [ | exact Hfs2 ].
-          eapply interp_incl;
-            [ rewrite <- Hrls; apply incl_tl, incl_tl, incl_appr, incl_refl | ].
-          eapply IHe2; [ exact Hety2 | exact Ee2 | ].
-          rewrite Hs2. exact (row_in_lower_value _ _ _ Hwfr2 Hv2ty Hv2).
+        * apply Forall_cons.
+          -- eapply interp_incl;
+               [ rewrite <- Hrls; apply incl_tl, incl_tl, incl_appr, incl_refl | ].
+             eapply IHe2; [ exact Hety2 | exact Ee2 | ].
+             rewrite Hs2. exact (row_in_lower_value _ _ _ Hwfr2 Hv2ty Hv2).
+          -- rewrite Forall_app. split; [ exact Hfs2 | ].
+             eapply Forall_impl; [ | exact Hfs02 ].
+             intros nf0 H0. apply pftree.leaf. exact H0.
     - (* EProj *)
       inversion Hty; subst.
       lazymatch goal with H : type_of_expr _ e _ |- _ => rename H into Hety end.
@@ -2618,7 +2631,11 @@ Section WithMap.
       apply Forall_cons.
       { cbn [hyps_in_range mk_rule].
         apply Forall_cons; [ cbn; lia | ].
-        apply Forall_cons; [ cbn; lia | apply pexpr_clauses_range; lia ]. }
+        apply Forall_cons; [ cbn; lia | ].
+        rewrite Forall_app. split; [ apply pexpr_clauses_range; lia | ].
+        lazymatch goal with E : lower_rexpr r = _ |- _ =>
+          pose proof (lower_rexpr_hyps_range r n1 n2) as Hr; rewrite E in Hr end.
+        exact Hr. }
       apply Forall_cons; [ cbn [hyps_in_range mk_rule]; apply Forall_nil | ].
       rewrite Forall_app. split;
         eapply hyps_in_range_weaken; [ eassumption | lia | lia | eassumption | lia | lia ].
