@@ -1808,13 +1808,15 @@ Section WithMap.
     erewrite lower_value_record by eassumption. left. reflexivity.
   Qed.
 
-  Lemma type_wf_set_record : forall tl,
-      type_wf (TSet (TRecord tl)) ->
-      NoDup (map fst tl) /\ Forall (fun p => is_atomic_type (snd p)) tl.
+  Lemma type_wf_set_record : forall t,
+      type_wf (TSet t) ->
+      exists tl, t = TRecord tl /\ type_wf (TRecord tl) /\
+            NoDup (map fst tl) /\ Forall (fun p => is_atomic_type (snd p)) tl.
   Proof.
-    intros tl H. inversion H; subst.
-    lazymatch goal with Hr : type_wf (TRecord _) |- _ => inversion Hr; subst end.
-    split; assumption.
+    intros t H. inversion H; subst.
+    lazymatch goal with Hr : type_wf (TRecord ?tl) |- _ =>
+      exists tl; pose proof Hr as Hr'; inversion Hr'; subst end.
+    repeat split; assumption.
   Qed.
 
   Lemma row_ctx_models_env2 : forall (ctx : context) x1 r1 x2 r2,
@@ -1906,6 +1908,564 @@ Section WithMap.
         rewrite Forall_app. split; [ | assumption ].
         eapply Forall_impl; [ | exact Hc2 ].
         intros nf0 H0. apply pftree.leaf. exact H0.
+  Qed.
+
+  Lemma vars_interp_put_ne :
+    forall (y : dvar) (ctx : context) (mk' : string -> dvar) (attrs : list string) ws dv,
+      (forall a, mk' a <> y) ->
+      Forall2 (expr.interp ctx) (map (fun a => expr.var (mk' a)) attrs) ws ->
+      Forall2 (expr.interp (map.put ctx y dv))
+        (map (fun a => expr.var (mk' a)) attrs) ws.
+  Proof.
+    induction attrs as [ | a attrs IH ]; cbn; intros ws dv Hne H;
+      inversion H; subst; [ apply Forall2_nil | ].
+    apply Forall2_cons.
+    - lazymatch goal with Hi : expr.interp ctx (expr.var (mk' a)) _ |- _ =>
+        inversion Hi; subst end.
+      constructor. rewrite map.get_put_diff
+        by (specialize (Hne a); congruence). assumption.
+    - apply IH; assumption.
+  Qed.
+
+  Lemma vars_ctx_interp_other :
+    forall (mk mk' : string -> dvar) (ctx : context) r (attrs : list string) ws,
+      (forall a b, mk a <> mk' b) ->
+      Forall2 (expr.interp ctx) (map (fun a => expr.var (mk' a)) attrs) ws ->
+      Forall2 (expr.interp (vars_ctx mk ctx r))
+        (map (fun a => expr.var (mk' a)) attrs) ws.
+  Proof.
+    induction r as [ | [attr v] r IH ]; cbn; intros attrs ws Hne H;
+      [ assumption | ].
+    apply vars_interp_put_ne; [ | apply IH; assumption ].
+    intros a Heq. eapply Hne. symmetry. exact Heq.
+  Qed.
+
+  Lemma tenv_extends_put1 : forall (Genv : tenv) x t,
+      tenv_extends (map.put Genv x t) (map.put map.empty x t).
+  Proof.
+    intros Genv x t y ty H.
+    destruct (String.eqb y x) eqn:E.
+    - apply String.eqb_eq in E. subst. rewrite map.get_put_same in H |- *. assumption.
+    - rewrite map.get_put_diff in H
+        by (intros Heq; subst; rewrite String.eqb_refl in E; discriminate).
+      rewrite map.get_empty in H. discriminate.
+  Qed.
+
+  Lemma tenv_extends_put2 : forall (Genv : tenv) x1 t1 x2 t2,
+      tenv_extends (map.put (map.put Genv x1 t1) x2 t2)
+        (map.put (map.put map.empty x1 t1) x2 t2).
+  Proof.
+    intros Genv x1 t1 x2 t2 y ty H.
+    destruct (String.eqb y x2) eqn:E2.
+    - apply String.eqb_eq in E2. subst.
+      rewrite map.get_put_same in H |- *. assumption.
+    - rewrite map.get_put_diff in H
+        by (intros Heq; subst; rewrite String.eqb_refl in E2; discriminate).
+      rewrite map.get_put_diff
+        by (intros Heq; subst; rewrite String.eqb_refl in E2; discriminate).
+      apply tenv_extends_put1. assumption.
+  Qed.
+
+  Lemma in_lower_value_perm : forall l l' vs,
+      Permutation.Permutation l l' ->
+      In vs (lower_value (VSet l)) -> In vs (lower_value (VSet l')).
+  Proof.
+    intros l l' vs Hp Hin. cbn [lower_value] in *.
+    rewrite in_flat_map in *. destruct Hin as [v [Hv Hvs]].
+    exists v. split; [ eapply Permutation.Permutation_in; eassumption | assumption ].
+  Qed.
+
+  Lemma type_of_value_record_inv : forall tl r,
+      type_of_value (VRecord r) (TRecord tl) ->
+      map fst tl = map fst r /\
+        Forall2 (fun tp vp => type_of_value (snd vp) (snd tp)) tl r.
+  Proof. intros tl r H. inversion H; subst. split; assumption. Qed.
+
+  Lemma type_wf_record_atomic : forall tl,
+      type_wf (TRecord tl) ->
+      NoDup (map fst tl) /\ Forall (fun p => is_atomic_type (snd p)) tl.
+  Proof. intros tl H. inversion H; subst. split; assumption. Qed.
+
+  Lemma type_of_rexpr_inv : forall g_sig Genv el t,
+      type_of_rexpr g_sig Genv (RRecord el) t ->
+      exists tl, t = TRecord tl /\ type_wf (TRecord tl) /\
+            Forall2 (fun ep tp => type_of_aexpr g_sig Genv (snd ep) (snd tp))
+              (record_sort el) tl.
+  Proof. intros g_sig Genv el t H. inversion H; subst. eauto. Qed.
+
+  Lemma vars_clause_interp :
+    forall (mk : string -> dvar) (ctx : context) (attrs : list string)
+      (r : list (string * Value.value)) R,
+      (forall a b, mk a = mk b -> a = b) ->
+      attrs = map fst r ->
+      NoDup (map fst r) ->
+      clause.interp (vars_ctx mk ctx r)
+        (mk_clause R (map (fun attr => expr.var (mk attr)) attrs))
+        {| normal_fact.rel := R;
+           normal_fact.args := map (fun p => atomic_dvalue (snd p)) r |}.
+  Proof.
+    intros mk ctx attrs r R Hinj Hattrs Hnd. unfold clause.interp.
+    cbn [mk_clause clause.rel clause.args normal_fact.rel normal_fact.args].
+    split; [ reflexivity | ].
+    subst attrs. apply vars_ctx_interp; assumption.
+  Qed.
+
+  Lemma vars_clause_interp_other :
+    forall (mk mk' : string -> dvar) (ctx : context)
+      (r0 : list (string * Value.value)) (attrs : list string)
+      (r : list (string * Value.value)) R,
+      (forall a b, mk a <> mk' b) ->
+      (forall a b, mk' a = mk' b -> a = b) ->
+      attrs = map fst r ->
+      NoDup (map fst r) ->
+      clause.interp (vars_ctx mk (vars_ctx mk' ctx r) r0)
+        (mk_clause R (map (fun attr => expr.var (mk' attr)) attrs))
+        {| normal_fact.rel := R;
+           normal_fact.args := map (fun p => atomic_dvalue (snd p)) r |}.
+  Proof.
+    intros mk mk' ctx r0 attrs r R Hne Hinj Hattrs Hnd. unfold clause.interp.
+    cbn [mk_clause clause.rel clause.args normal_fact.rel normal_fact.args].
+    split; [ reflexivity | ].
+    subst attrs. apply vars_ctx_interp_other; [ assumption | ].
+    apply vars_ctx_interp; assumption.
+  Qed.
+
+  (* A lowered set value is the column list of one of the set's rows, and the
+     compiler's attribute list for the expression is that row's attributes *)
+  Lemma set_value_rows : forall g_sig e t g_str vs,
+      type_of_expr g_sig e (TSet t) ->
+      sig_wf g_sig -> str_wf g_sig g_str ->
+      In vs (lower_value (interp_expr g_str e)) ->
+      exists l r,
+        interp_expr g_str e = VSet l /\
+          In (VRecord r) l /\
+          type_of_value (VRecord r) t /\
+          Forall (fun v => type_of_value v t) l /\
+          vs = map (fun p => atomic_dvalue (snd p)) r /\
+          args_of_type (compute_type_of_expr g_sig e) = map fst r /\
+          NoDup (map fst r) /\
+          type_wf t.
+  Proof.
+    intros g_sig e t g_str vs Hty Hsig Hstr Hin.
+    pose proof (expr_type_sound _ _ _ _ Hty Hsig Hstr) as Hv.
+    pose proof (type_of_expr__type_wf _ _ _ Hty Hsig) as Hwf.
+    apply type_wf_set_record in Hwf. destruct Hwf as [tl [Heq [Hwfr [Hnd Hat]]]].
+    subst t.
+    apply type_of_value_set in Hv. destruct Hv as [l [Hl Hall]].
+    rewrite Hl in Hin.
+    apply (lower_value_set_inv _ _ _ Hall Hat) in Hin.
+    destruct Hin as [r [Hr [Hrty Hvs]]].
+    pose proof (type_of_value_record_inv _ _ Hrty) as [Hfst _].
+    exists l, r.
+    split; [ assumption | ]. split; [ assumption | ]. split; [ assumption | ].
+    split; [ assumption | ]. split; [ assumption | ].
+    split.
+    - erewrite compute_type_of_expr_correct by exact Hty.
+      cbn [args_of_type]. exact Hfst.
+    - split; [ rewrite <- Hfst; assumption | assumption ].
+  Qed.
+
+  (* The rows of a set are exactly the lowered values of that set *)
+  Lemma row_in_lower_value : forall t l r,
+      type_wf t ->
+      type_of_value (VRecord r) t ->
+      In (VRecord r) l ->
+      In (map (fun p => atomic_dvalue (snd p)) r) (lower_value (VSet l)).
+  Proof.
+    intros t l r Hwf Hty Hin.
+    pose proof Hty as Hty'. inversion Hty'; subst.
+    apply type_wf_record_atomic in Hwf. destruct Hwf as [Hnd Hat].
+    eapply lower_value_set_intro; eassumption.
+  Qed.
+
+  Lemma lower_expr'_complete :
+    forall g_sig g_str db e,
+      sig_wf g_sig -> str_wf g_sig g_str -> db_has_str db g_str ->
+      forall t Genv out rls out' vs,
+        type_of_expr g_sig e t ->
+        lower_expr' g_sig Genv out e = (rls, out') ->
+        In vs (lower_value (interp_expr g_str e)) ->
+        program.interp (mk_module rls) db (mk_fact (aux_rel out) vs).
+  Proof.
+    intros g_sig g_str db e Hsig Hstr Hdb.
+    induction e as [ a | z | tl0 | r e IHe | e IHe y ps
+                   | e1 IHe1 e2 IHe2 x1 x2 ps r | e IHe y r ];
+      intros t Genv out rls out' vs Hty Hlow Hin.
+    - (* EAtom *)
+      inversion Hty; subst.
+      lazymatch goal with H : type_of_aexpr _ _ a _ |- _ => rename H into Hta end.
+      cbn [lower_expr'] in Hlow.
+      rewrite (surjective_pairing (lower_aexpr a)) in Hlow.
+      cbn [fst snd] in Hlow. injection Hlow as Hrls Hout.
+      cbn [interp_expr] in Hin.
+      pose proof (aexpr_type_sound _ _ _ _ Hta Hsig tenv_wf_empty g_str map.empty
+                    Hstr (venv_wf_empty _)) as Hv.
+      pose proof (type_of_aexpr_atomic _ _ _ _ Hta) as Hat.
+      erewrite lower_value_atomic in Hin by eassumption.
+      destruct Hin as [ <- | [] ].
+      eapply mk_rule_derives_db with (ctx := store_ctx g_str).
+      + rewrite <- Hrls. left. reflexivity.
+      + unfold clause.interp.
+        cbn [mk_rule mk_clause clause.rel clause.args mk_fact
+               normal_fact.rel normal_fact.args].
+        split; [ reflexivity | ].
+        apply Forall2_cons; [ | apply Forall2_nil ].
+        eapply lower_aexpr_complete;
+          [ exact Hta | eassumption | apply tenv_wf_empty | eassumption
+          | apply venv_wf_empty | apply store_ctx_models | apply models_env_empty ].
+      + eapply lower_aexpr_hyps_complete;
+          [ exact Hta | eassumption | apply store_ctx_models | eassumption ].
+    - (* ELoc *)
+      pose proof Hty as Hty'. inversion Hty'; subst.
+      lazymatch goal with H : nth_error g_sig z = Some _ |- _ => rename H into Hnth end.
+      cbn [lower_expr'] in Hlow. injection Hlow as Hrls Hout.
+      pose proof Hin as Hin'.
+      apply (set_value_rows _ _ _ _ _ Hty Hsig Hstr) in Hin.
+      destruct Hin as [l [r [Hl [Hr [Hrty [Hall [Hvs [Hargs [Hnd Hwf]]]]]]]]].
+      cbn [interp_expr] in Hl.
+      destruct (nth_error g_str z) as [v | ] eqn:Hvnth; [ | discriminate Hl ].
+      rewrite Hvs.
+      eapply mk_rule_derives_db with (ctx := attrs_ctx map.empty r).
+      + rewrite <- Hrls. left. reflexivity.
+      + unfold attrs_ctx. apply vars_clause_interp;
+          [ apply attr_var_inj | exact Hargs | assumption ].
+      + apply Forall_cons; [ | apply Forall_nil ].
+        exists {| normal_fact.rel := glob_rel (mut_rel z);
+             normal_fact.args := map (fun p => atomic_dvalue (snd p)) r |}.
+        split.
+        * eapply Hdb; [ exact Hvnth | ].
+          rewrite Hl. eapply row_in_lower_value; eassumption.
+        * unfold attrs_ctx. apply vars_clause_interp;
+            [ apply attr_var_inj | exact Hargs | assumption ].
+    - (* EEmptySet *)
+      cbn [lower_expr'] in Hlow. injection Hlow as Hrls Hout.
+      cbn [interp_expr lower_value flat_map] in Hin. destruct Hin.
+    - (* ESetInsert *)
+      inversion Hty; subst.
+      lazymatch goal with H : type_of_rexpr _ _ r _ |- _ => rename H into Hrty end.
+      lazymatch goal with H : type_of_expr _ e _ |- _ => rename H into Hety end.
+      cbn [lower_expr'] in Hlow.
+      rewrite (surjective_pairing (lower_rexpr r)) in Hlow.
+      destruct (lower_expr' g_sig Genv (S out) e) as [rls_e out_e] eqn:Ee.
+      cbn [fst snd] in Hlow. injection Hlow as Hrls Hout.
+      pose proof (expr_type_sound _ _ _ _ Hety Hsig Hstr) as Hve.
+      apply type_of_value_set in Hve. destruct Hve as [s [Hs Halls]].
+      cbn [interp_expr] in Hin. rewrite Hs in Hin.
+      cbn [lower_value] in Hin. rewrite in_flat_map in Hin.
+      destruct Hin as [w [Hw Hvs]].
+      apply set_insert_incl in Hw.
+      destruct Hw as [ -> | Hw ].
+      + (* the inserted row *)
+        destruct r as [el]. cbn [interp_rexpr] in Hvs.
+        apply type_of_rexpr_inv in Hrty.
+        destruct Hrty as [tl [Heqt [Hwfr Hcols]]].
+        apply type_wf_record_atomic in Hwfr. destruct Hwfr as [Hnd Hat].
+        cbn [lower_value] in Hvs. destruct Hvs as [ <- | [] ].
+        eapply mk_rule_derives_db with (ctx := store_ctx g_str).
+        * rewrite <- Hrls. left. reflexivity.
+        * unfold clause.interp.
+          cbn [mk_rule mk_clause clause.rel clause.args mk_fact
+                 normal_fact.rel normal_fact.args lower_rexpr fst].
+          split; [ reflexivity | ].
+          eapply lower_rexpr_cols_complete;
+            [ exact Hcols | exact Hat | eassumption | apply tenv_wf_empty
+            | eassumption | apply venv_wf_empty | apply store_ctx_models
+            | apply models_env_empty ].
+        * cbn [lower_rexpr snd]. rewrite <- flat_map_concat_map.
+          eapply lower_rexpr_cols_hyps;
+            [ exact Hcols | eassumption | apply store_ctx_models | eassumption ].
+      + (* a row already in the set *)
+        assert (Hin_s : In vs (lower_value (interp_expr g_str e)))
+          by (rewrite Hs; cbn [lower_value]; rewrite in_flat_map; eauto).
+        pose proof (IHe _ _ _ _ _ _ Hety Ee Hin_s) as Hsub.
+        apply (set_value_rows _ _ _ _ _ Hety Hsig Hstr) in Hin_s.
+        destruct Hin_s as [l0 [r0 [Hl0 [Hr0 [Hr0ty [Hall0 [Hvs0 [Hargs [Hnd Hwf]]]]]]]]].
+        rewrite Hvs0.
+        eapply mk_rule_derives with (ctx := attrs_ctx map.empty r0)
+          (fs := [ {| normal_fact.rel := aux_rel (S out);
+                     normal_fact.args := map (fun p => atomic_dvalue (snd p)) r0 |} ]).
+        * rewrite <- Hrls. right. left. reflexivity.
+        * unfold attrs_ctx. apply vars_clause_interp;
+            [ apply attr_var_inj | exact Hargs | assumption ].
+        * apply Forall2_cons; [ | apply Forall2_nil ].
+          unfold attrs_ctx. apply vars_clause_interp;
+            [ apply attr_var_inj | exact Hargs | assumption ].
+        * apply Forall_cons; [ | apply Forall_nil ].
+          eapply interp_incl; [ | rewrite <- Hvs0; exact Hsub ].
+          rewrite <- Hrls. apply incl_tl. apply incl_tl. apply incl_refl.
+    - (* EFilter *)
+      inversion Hty; subst.
+      lazymatch goal with H : type_of_expr _ e _ |- _ => rename H into Hety end.
+      lazymatch goal with H : Forall (well_typed_pexpr _ _) ps |- _ =>
+        rename H into Hps end.
+      cbn [lower_expr'] in Hlow.
+      destruct (lower_expr' g_sig Genv (S (S out)) e) as [rls_e out_e] eqn:Ee.
+      cbn [fst snd] in Hlow. injection Hlow as Hrls Hout.
+      pose proof (expr_type_sound _ _ _ _ Hety Hsig Hstr) as Hve.
+      pose proof Hve as Hve'.
+      apply type_of_value_set in Hve. destruct Hve as [s [Hs Halls]].
+      cbn [interp_expr] in Hin. rewrite Hs in Hin.
+      (* the derived row is one of the rows that pass the filter *)
+      assert (Hfilt : In vs (lower_value
+                               (interp_expr g_str (EFilter e y ps)))).
+      { cbn [interp_expr]. rewrite Hs. exact Hin. }
+      pose proof (type_of_expr__type_wf _ _ _ Hety Hsig) as Hwfs.
+      pose proof Hwfs as Hwfs'. apply type_wf_set_record in Hwfs'.
+      destruct Hwfs' as [tl [-> [Hwfr [Hndt Hat]]]].
+      assert (Hallf : Forall (fun v => type_of_value v (TRecord tl))
+                        (filter (fun r0 => forallb
+                           (fun p => interp_pexpr g_str (map.put map.empty y r0) p) ps) s))
+        by (eapply incl_Forall; [ apply incl_filter | exact Halls ]).
+      apply (lower_value_set_inv _ _ _ Hallf Hat) in Hin.
+      destruct Hin as [r0 [Hr0 [Hr0ty Hvs0]]].
+      apply filter_In in Hr0. destruct Hr0 as [Hr0s Hpred].
+      pose proof (type_of_value_record_inv _ _ Hr0ty) as [Hfst _].
+      assert (Hargs : args_of_type (compute_type_of_expr g_sig e) = map fst r0).
+      { erewrite compute_type_of_expr_correct by exact Hety.
+        cbn [args_of_type]. exact Hfst. }
+      assert (Helem : compute_elem_type (compute_type_of_expr g_sig e) = TRecord tl).
+      { erewrite compute_type_of_expr_correct by exact Hety. reflexivity. }
+      assert (Hnd : NoDup (map fst r0)) by (rewrite <- Hfst; assumption).
+      assert (Htrue : program.interp (mk_module rls) db
+                        (mk_fact (aux_rel (S out)) [DVBool true])).
+      { apply true_rule_derives. rewrite <- Hrls. right. left. reflexivity. }
+      edestruct pexpr_hyps_derivable
+        with (ctx := row_ctx (store_ctx g_str) y r0)
+             (env := map.put map.empty y (VRecord r0))
+             (rls := rls)
+             (Genv' := map.put Genv y
+                         (compute_elem_type (compute_type_of_expr g_sig e)))
+        as [fs [Hfs1 Hfs2]];
+        [ exact Hps | rewrite Helem; apply tenv_extends_put1 | eassumption
+        | apply tenv_wf_step; [ apply tenv_wf_empty | assumption ]
+        | eassumption
+        | apply venv_wf_step; [ apply venv_wf_empty | exact Hr0ty ]
+        | apply row_ctx_models_str, store_ctx_models
+        | apply row_ctx_models_env; assumption
+        | eassumption
+        | exact Hpred
+        | exact Htrue
+        | ].
+      rewrite Hvs0.
+      eapply mk_rule_derives with (ctx := row_ctx (store_ctx g_str) y r0)
+        (fs := {| normal_fact.rel := aux_rel (S (S out));
+                 normal_fact.args := map (fun p => atomic_dvalue (snd p)) r0 |} :: fs).
+      + rewrite <- Hrls. left. reflexivity.
+      + unfold row_ctx. apply vars_clause_interp;
+          [ apply access_var_inj | exact Hargs | assumption ].
+      + cbn [app]. apply Forall2_cons.
+        * unfold row_ctx. apply vars_clause_interp;
+            [ apply access_var_inj | exact Hargs | assumption ].
+        * exact Hfs1.
+      + apply Forall_cons.
+        * eapply interp_incl;
+            [ rewrite <- Hrls; apply incl_tl, incl_tl, incl_refl | ].
+          eapply IHe; [ exact Hety | exact Ee | ].
+          rewrite Hs. eapply row_in_lower_value; eassumption.
+        * exact Hfs2.
+    - (* EJoin *)
+      inversion Hty; subst.
+      lazymatch goal with H : x1 <> x2 |- _ => rename H into Hxne end.
+      lazymatch goal with H : type_of_expr _ e1 _ |- _ => rename H into Hety1 end.
+      lazymatch goal with H : type_of_expr _ e2 _ |- _ => rename H into Hety2 end.
+      lazymatch goal with H : Forall (well_typed_pexpr _ _) ps |- _ =>
+        rename H into Hps end.
+      lazymatch goal with H : type_of_rexpr _ _ r _ |- _ => rename H into Hrty end.
+      cbn [lower_expr'] in Hlow.
+      destruct (lower_expr' g_sig Genv (S (S out)) e1) as [rls1 out1] eqn:Ee1.
+      destruct (lower_expr' g_sig Genv (S out1) e2) as [rls2 out2] eqn:Ee2.
+      rewrite (surjective_pairing (lower_rexpr r)) in Hlow.
+      cbn [fst snd] in Hlow. injection Hlow as Hrls Hout.
+      (* the two operand sets *)
+      pose proof (expr_type_sound _ _ _ _ Hety1 Hsig Hstr) as Hv1.
+      pose proof (expr_type_sound _ _ _ _ Hety2 Hsig Hstr) as Hv2.
+      apply type_of_value_set in Hv1. destruct Hv1 as [s1 [Hs1 Halls1]].
+      apply type_of_value_set in Hv2. destruct Hv2 as [s2 [Hs2 Halls2]].
+      cbn [interp_expr] in Hin. rewrite Hs1, Hs2 in Hin.
+      apply (in_lower_value_perm _ _ _
+               (Permutation.Permutation_sym (Permuted_value_sort _))) in Hin.
+      cbn [lower_value] in Hin. rewrite in_flat_map in Hin.
+      destruct Hin as [w [Hw Hvs]].
+      rewrite in_flat_map in Hw. destruct Hw as [v1 [Hv1 Hw]].
+      rewrite in_flat_map in Hw. destruct Hw as [v2 [Hv2 Hw]].
+      destruct (forallb (fun p => interp_pexpr g_str
+                    (map.put (map.put map.empty x1 v1) x2 v2) p) ps) eqn:Hpred;
+        cbn [In] in Hw; [ | contradiction ].
+      destruct Hw as [ <- | [] ].
+      cbn [lower_value] in Hvs. destruct Hvs as [ <- | [] ].
+      (* both operands are rows *)
+      pose proof (type_of_expr__type_wf _ _ _ Hety1 Hsig) as Hwfs1.
+      pose proof Hwfs1 as Hwfs1'. apply type_wf_set_record in Hwfs1'.
+      destruct Hwfs1' as [tl1 [-> [Hwfr1 [Hndt1 Hat1]]]].
+      pose proof (type_of_expr__type_wf _ _ _ Hety2 Hsig) as Hwfs2.
+      pose proof Hwfs2 as Hwfs2'. apply type_wf_set_record in Hwfs2'.
+      destruct Hwfs2' as [tl2 [-> [Hwfr2 [Hndt2 Hat2]]]].
+      pose proof Halls1 as Halls1'. rewrite Forall_forall in Halls1'.
+      pose proof (Halls1' _ Hv1) as Hv1ty.
+      pose proof Halls2 as Halls2'. rewrite Forall_forall in Halls2'.
+      pose proof (Halls2' _ Hv2) as Hv2ty.
+      pose proof Hv1ty as Hv1ty'. pose proof Hv2ty as Hv2ty'.
+      apply type_of_value_record in Hv1ty'.
+      destruct Hv1ty' as [rv1 [Heqv1 [Hfst1 Hcols1]]].
+      apply type_of_value_record in Hv2ty'.
+      destruct Hv2ty' as [rv2 [Heqv2 [Hfst2 Hcols2]]].
+      subst v1 v2.
+      assert (Hargs1 : args_of_type (compute_type_of_expr g_sig e1) = map fst rv1)
+        by (erewrite compute_type_of_expr_correct by exact Hety1;
+            cbn [args_of_type]; exact Hfst1).
+      assert (Hargs2 : args_of_type (compute_type_of_expr g_sig e2) = map fst rv2)
+        by (erewrite compute_type_of_expr_correct by exact Hety2;
+            cbn [args_of_type]; exact Hfst2).
+      assert (Helem1 : compute_elem_type (compute_type_of_expr g_sig e1) = TRecord tl1)
+        by (erewrite compute_type_of_expr_correct by exact Hety1; reflexivity).
+      assert (Helem2 : compute_elem_type (compute_type_of_expr g_sig e2) = TRecord tl2)
+        by (erewrite compute_type_of_expr_correct by exact Hety2; reflexivity).
+      assert (Hnd1 : NoDup (map fst rv1)) by (rewrite <- Hfst1; assumption).
+      assert (Hnd2 : NoDup (map fst rv2)) by (rewrite <- Hfst2; assumption).
+      (* the record built by the join *)
+      destruct r as [el].
+      apply type_of_rexpr_inv in Hrty.
+      destruct Hrty as [tlr [Heqr [Hwfrr Hcolsr]]].
+      apply type_wf_record_atomic in Hwfrr. destruct Hwfrr as [Hndr Hatr].
+      assert (Htenv : tenv_wf (map.put (map.put map.empty x1 (TRecord tl1))
+                                 x2 (TRecord tl2)))
+        by (apply tenv_wf_step; [ apply tenv_wf_step;
+              [ apply tenv_wf_empty | assumption ] | assumption ]).
+      assert (Hvenv : venv_wf (map.put (map.put map.empty x1 (TRecord tl1))
+                                 x2 (TRecord tl2))
+                        (map.put (map.put map.empty x1 (VRecord rv1))
+                           x2 (VRecord rv2)))
+        by (apply venv_wf_step; [ apply venv_wf_step;
+              [ apply venv_wf_empty | exact Hv1ty ] | exact Hv2ty ]).
+      assert (Hms : models_str (row_ctx (row_ctx (store_ctx g_str) x2 rv2) x1 rv1)
+                      g_str)
+        by (apply row_ctx_models_str, row_ctx_models_str, store_ctx_models).
+      assert (Hme : models_env (row_ctx (row_ctx (store_ctx g_str) x2 rv2) x1 rv1)
+                      (map.put (map.put map.empty x1 (VRecord rv1))
+                         x2 (VRecord rv2)))
+        by (apply row_ctx_models_env2; assumption).
+      assert (Htrue : program.interp (mk_module rls) db
+                        (mk_fact (aux_rel (S out)) [DVBool true])).
+      { apply true_rule_derives. rewrite <- Hrls. right. left. reflexivity. }
+      edestruct pexpr_hyps_derivable
+        with (ctx := row_ctx (row_ctx (store_ctx g_str) x2 rv2) x1 rv1)
+             (env := map.put (map.put map.empty x1 (VRecord rv1))
+                       x2 (VRecord rv2))
+             (rls := rls)
+             (Genv' := map.put (map.put Genv x1
+                          (compute_elem_type (compute_type_of_expr g_sig e1))) x2
+                          (compute_elem_type (compute_type_of_expr g_sig e2)))
+        as [fs [Hfs1 Hfs2]];
+        [ exact Hps
+        | rewrite Helem1, Helem2; apply tenv_extends_put2
+        | eassumption | exact Htenv | eassumption | exact Hvenv
+        | exact Hms | exact Hme | eassumption | exact Hpred | exact Htrue | ].
+      eapply mk_rule_derives
+        with (ctx := row_ctx (row_ctx (store_ctx g_str) x2 rv2) x1 rv1)
+             (fs := {| normal_fact.rel := aux_rel (S (S out));
+                      normal_fact.args :=
+                        map (fun p => atomic_dvalue (snd p)) rv1 |}
+                      :: {| normal_fact.rel := aux_rel (S out1);
+                           normal_fact.args :=
+                             map (fun p => atomic_dvalue (snd p)) rv2 |} :: fs).
+      + rewrite <- Hrls. left. reflexivity.
+      + unfold clause.interp.
+        cbn [mk_clause clause.rel clause.args normal_fact.rel normal_fact.args
+               lower_rexpr fst].
+        split; [ reflexivity | ].
+        cbn [interp_rexpr].
+        eapply lower_rexpr_cols_complete;
+          [ exact Hcolsr | exact Hatr | eassumption | exact Htenv
+          | eassumption | exact Hvenv | exact Hms | exact Hme ].
+      + cbn [app]. apply Forall2_cons.
+        * unfold row_ctx. apply vars_clause_interp;
+            [ apply access_var_inj | exact Hargs1 | assumption ].
+        * apply Forall2_cons; [ | exact Hfs1 ].
+          unfold row_ctx. apply vars_clause_interp_other;
+            [ intros a b Heq; injection Heq as Heq; contradiction
+            | apply access_var_inj | exact Hargs2 | assumption ].
+      + apply Forall_cons.
+        * eapply interp_incl;
+            [ rewrite <- Hrls; apply incl_tl, incl_tl, incl_appl, incl_refl | ].
+          eapply IHe1; [ exact Hety1 | exact Ee1 | ].
+          rewrite Hs1. exact (row_in_lower_value _ _ _ Hwfr1 Hv1ty Hv1).
+        * apply Forall_cons; [ | exact Hfs2 ].
+          eapply interp_incl;
+            [ rewrite <- Hrls; apply incl_tl, incl_tl, incl_appr, incl_refl | ].
+          eapply IHe2; [ exact Hety2 | exact Ee2 | ].
+          rewrite Hs2. exact (row_in_lower_value _ _ _ Hwfr2 Hv2ty Hv2).
+    - (* EProj *)
+      inversion Hty; subst.
+      lazymatch goal with H : type_of_expr _ e _ |- _ => rename H into Hety end.
+      lazymatch goal with H : type_of_rexpr _ _ r _ |- _ => rename H into Hrty end.
+      cbn [lower_expr'] in Hlow.
+      destruct (lower_expr' g_sig Genv (S out) e) as [rls_e out_e] eqn:Ee.
+      rewrite (surjective_pairing (lower_rexpr r)) in Hlow.
+      cbn [fst snd] in Hlow. injection Hlow as Hrls Hout.
+      pose proof (expr_type_sound _ _ _ _ Hety Hsig Hstr) as Hve.
+      apply type_of_value_set in Hve. destruct Hve as [s [Hs Halls]].
+      cbn [interp_expr] in Hin. rewrite Hs in Hin.
+      apply (in_lower_value_perm _ _ _
+               (Permutation.Permutation_sym (Permuted_value_sort _))) in Hin.
+      cbn [lower_value] in Hin. rewrite in_flat_map in Hin.
+      destruct Hin as [w [Hw Hvs]].
+      rewrite in_map_iff in Hw. destruct Hw as [v0 [Heqw Hv0]].
+      subst w. cbn [lower_value] in Hvs. destruct Hvs as [ <- | [] ].
+      pose proof (type_of_expr__type_wf _ _ _ Hety Hsig) as Hwfs.
+      pose proof Hwfs as Hwfs'. apply type_wf_set_record in Hwfs'.
+      destruct Hwfs' as [tl [-> [Hwfr [Hndt Hat]]]].
+      pose proof Halls as Halls'. rewrite Forall_forall in Halls'.
+      pose proof (Halls' _ Hv0) as Hv0ty.
+      pose proof Hv0ty as Hv0ty'. apply type_of_value_record in Hv0ty'.
+      destruct Hv0ty' as [rv [Heqv [Hfst Hcols0]]]. subst v0.
+      assert (Hargs : args_of_type (compute_type_of_expr g_sig e) = map fst rv)
+        by (erewrite compute_type_of_expr_correct by exact Hety;
+            cbn [args_of_type]; exact Hfst).
+      assert (Hnd : NoDup (map fst rv)) by (rewrite <- Hfst; assumption).
+      destruct r as [el].
+      apply type_of_rexpr_inv in Hrty.
+      destruct Hrty as [tlr [Heqr [Hwfrr Hcolsr]]].
+      apply type_wf_record_atomic in Hwfrr. destruct Hwfrr as [Hndr Hatr].
+      assert (Htenv : tenv_wf (map.put map.empty y (TRecord tl)))
+        by (apply tenv_wf_step; [ apply tenv_wf_empty | assumption ]).
+      assert (Hvenv : venv_wf (map.put map.empty y (TRecord tl))
+                        (map.put map.empty y (VRecord rv)))
+        by (apply venv_wf_step; [ apply venv_wf_empty | exact Hv0ty ]).
+      assert (Hms : models_str (row_ctx (store_ctx g_str) y rv) g_str)
+        by (apply row_ctx_models_str, store_ctx_models).
+      assert (Hme : models_env (row_ctx (store_ctx g_str) y rv)
+                      (map.put map.empty y (VRecord rv)))
+        by (apply row_ctx_models_env; assumption).
+      edestruct clauses_hold_facts
+        with (ctx := row_ctx (store_ctx g_str) y rv)
+             (cs := snd (lower_rexpr (RRecord el)))
+        as [fs0 [Hfs01 Hfs02]].
+      { rewrite lower_rexpr_concat.
+        eapply lower_rexpr_cols_hyps;
+          [ exact Hcolsr | eassumption | exact Hms | eassumption ]. }
+      eapply mk_rule_derives
+        with (ctx := row_ctx (store_ctx g_str) y rv)
+             (fs := {| normal_fact.rel := aux_rel (S out);
+                      normal_fact.args :=
+                        map (fun p => atomic_dvalue (snd p)) rv |} :: fs0).
+      + rewrite <- Hrls. left. reflexivity.
+      + unfold clause.interp.
+        cbn [mk_clause clause.rel clause.args normal_fact.rel normal_fact.args
+               lower_rexpr fst].
+        split; [ reflexivity | ].
+        cbn [interp_rexpr].
+        eapply lower_rexpr_cols_complete;
+          [ exact Hcolsr | exact Hatr | eassumption | exact Htenv
+          | eassumption | exact Hvenv | exact Hms | exact Hme ].
+      + cbn [app]. apply Forall2_cons; [ | exact Hfs01 ].
+        unfold row_ctx. apply vars_clause_interp;
+          [ apply access_var_inj | exact Hargs | assumption ].
+      + apply Forall_cons.
+        * eapply interp_incl; [ rewrite <- Hrls; apply incl_tl, incl_refl | ].
+          eapply IHe; [ exact Hety | exact Ee | ].
+          rewrite Hs. exact (row_in_lower_value _ _ _ Hwfr Hv0ty Hv0).
+        * eapply Forall_impl; [ | exact Hfs02 ].
+          intros nf0 H0. apply pftree.leaf. exact H0.
   Qed.
 
   (* ===== Correctness criteria =====
