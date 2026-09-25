@@ -2481,7 +2481,87 @@ Section WithMap.
       db_subset
         (lower_state g_d)
         (dprog_impl (lower_cfg g.(sig_blks).(sig) g) ts).
-  Admitted.
+  Proof.
+    intros ts g. destruct g as [g_s g_d0]. cbn [sig_blks str_ptr].
+    revert g_d0.
+    induction ts as [ | ts IHts ]; intros g_d0 g_d Hsteps Hwt f Hf.
+    - (* the initial state *)
+      cbn [cfg_steps] in Hsteps. injection Hsteps as <-.
+      cbn [dprog_impl dblocks_impl lower_cfg mk_dprog dprog_init dprog_blks].
+      apply lower_init_complete. exact Hf.
+    - (* one block has run *)
+      cbn [cfg_steps] in Hsteps.
+      destruct (cfg_steps g_s g_d0 ts) as [g_d1 | ] eqn:Hsteps1; [ | discriminate ].
+      pose proof (cfg_steps_preservation _ _ _ _ Hwt Hsteps1) as Hwt1.
+      pose proof (IHts _ _ Hsteps1 Hwt) as IH.
+      pose proof Hwt as Hwt'. unfold well_typed_cfg in Hwt'. cbn [sig_blks str_ptr] in Hwt'.
+      destruct Hwt' as (Hsig & Hblks & _ & _).
+      pose proof Hwt1 as Hwt1'. unfold well_typed_cfg in Hwt1'.
+      cbn [sig_blks str_ptr] in Hwt1'.
+      destruct Hwt1' as (_ & _ & Hstr1 & _).
+      unfold cfg_step in Hsteps.
+      destruct (ptr g_d1) as [n | ] eqn:Hptr1; [ | discriminate ].
+      destruct (nth_error (blks g_s) n) as [ [asgns fl] | ] eqn:Hblk; [ | discriminate ].
+      injection Hsteps as <-.
+      rewrite Forall_forall in Hblks.
+      pose proof (Hblks _ (nth_error_In _ _ Hblk)) as Hwtb.
+      unfold well_typed_block in Hwtb. destruct Hwtb as [Hasgns Hflow].
+      unfold well_typed_asgns in Hasgns.
+      (* the store of the previous state is already in the database *)
+      assert (Hdbstr : db_has_str
+                         (dprog_impl (lower_cfg (sig g_s)
+                            {| sig_blks := g_s; str_ptr := g_d0 |}) ts) (str g_d1)).
+      { intros x0 v0 vs0 Hnth0 Hin0. apply IH. left.
+        exists x0, v0, vs0. auto. }
+      cbn [dprog_impl dblocks_impl lower_cfg mk_dprog dprog_blks dprog_init].
+      exists n, (lower_block (sig g_s) (Blk asgns fl)).
+      split; [ | split ].
+      + (* the block is active *)
+        apply IH. right. rewrite Hptr1. reflexivity.
+      + apply map_nth_error. exact Hblk.
+      + destruct Hf as [Hfstr | Hfptr].
+        * (* a fact about the new store *)
+          right.
+          destruct Hfstr as [x [v [vs [Hnthv [Hvin Hfeq]]]]].
+          cbn [str] in Hnthv. rewrite nth_error_map in Hnthv.
+          destruct (nth_error asgns x) as [e | ] eqn:Hnthe;
+            cbn [option_map] in Hnthv; [ | discriminate ].
+          injection Hnthv as <-.
+          edestruct Forall2_nth_error_l as [te [Hsigte Hetye]];
+            [ exact Hasgns | exact Hnthe | ].
+          exists x, (lower_expr (sig g_s) e), vs.
+          split; [ | split ].
+          -- cbn [lower_block mk_dblock dblock_asgns].
+             apply map_nth_error. exact Hnthe.
+          -- unfold lower_expr.
+             eapply lower_expr'_complete;
+               [ exact Hsig | exact Hstr1 | exact Hdbstr | exact Hetye
+               | apply surjective_pairing | exact Hvin ].
+          -- exact Hfeq.
+        * (* a fact about the new program counter *)
+          left.
+          cbn [ptr] in Hfptr.
+          destruct fl; cbn [lower_block mk_dblock dblock_fl lower_flow mk_flow_db
+                              flow_step lower_ptr] in Hfptr |- *.
+          -- exact Hfptr.
+          -- inversion Hflow; subst.
+             lazymatch goal with H : type_of_expr _ _ TBool |- _ =>
+               rename H into Hpty end.
+             pose proof (expr_type_sound _ _ _ _ Hpty Hsig Hstr1) as Hpv.
+             apply type_of_value_bool in Hpv. destruct Hpv as [b Hb].
+             rewrite Hb.
+             assert (Hpd : program.interp (lower_expr (sig g_s) e)
+                             (dprog_impl (lower_cfg (sig g_s)
+                                {| sig_blks := g_s; str_ptr := g_d0 |}) ts)
+                             (mk_fact (aux_rel 0) [DVBool b])).
+             { unfold lower_expr.
+               eapply lower_expr'_complete;
+                 [ exact Hsig | exact Hstr1 | exact Hdbstr | exact Hpty
+                 | apply surjective_pairing | ].
+               rewrite Hb. cbn [lower_value lower_atomic_value]. left. reflexivity. }
+             destruct b; [ left | right ]; (split; [ exact Hpd | reflexivity ]).
+          -- exact Hfptr.
+  Qed.
 
   Lemma lower_cfg_sound :
     forall (g : cfg) (ts : nat),
