@@ -500,25 +500,6 @@ Section WithContext'.
        A global fact derived at timestamp [ts] by the Datalog program
        corresponds to the same fact in the IR's database at step [ts]. *)
 
-    Lemma lower_dprog_sound :
-      forall (var_ar : list nat) aux (pr : dprog),
-        dprog_wf var_ar aux pr ->
-        forall (g : global_rel) (us : list dvalue) (ts : nat),
-          program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False)
-            (fact.normal {| normal_fact.rel := glob_rel' g;
-                            normal_fact.args := DVNat ts :: us |}) ->
-          dprog_impl pr ts (mk_fact (glob_rel g) us).
-    Admitted.
-
-    Lemma lower_dprog_complete :
-      forall (var_ar : list nat) aux (pr : dprog),
-        dprog_wf var_ar aux pr ->
-        forall (g : global_rel) (us : list dvalue) (ts : nat),
-          dprog_impl pr ts (mk_fact (glob_rel g) us) ->
-          program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False)
-            (fact.normal {| normal_fact.rel := glob_rel' g;
-                            normal_fact.args := DVNat ts :: us |}).
-    Admitted.
 
 
     (* Inverting an interpreted lowered clause: the timestamp column comes
@@ -542,6 +523,40 @@ Section WithContext'.
       repeat split; try assumption.
       - symmetry. assumption.
       - apply reify_context_interp_exprs. assumption.
+    Qed.
+
+    Lemma glob_rel'_inj : forall g g', @eq rel' (glob_rel' g) (glob_rel' g') -> g = g'.
+    Proof. intros. injection H. auto. Qed.
+
+    Lemma Forall2_interp_det : forall ctx es vs ws,
+        Forall2 (expr.interp ctx) es vs ->
+        Forall2 (expr.interp ctx) es ws ->
+        vs = ws.
+    Proof.
+      intros ctx es vs ws Hv. revert ws.
+      induction Hv; intros ws Hw; inversion Hw; subst; [ reflexivity | ].
+      f_equal; [ eapply expr.interp_det; eassumption | auto ].
+    Qed.
+
+    Lemma interp_zero : forall ctx v, expr.interp ctx zero v -> v = DVNat 0.
+    Proof.
+      intros ctx v H. unfold zero in H. inversion H; subst.
+      lazymatch goal with Hargs : Forall2 _ [] _ |- _ => inversion Hargs; subst end.
+      cbn in *. congruence.
+    Qed.
+
+    Lemma interp_one_plus : forall ctx e v,
+        expr.interp ctx (one_plus e) v ->
+        exists n, v = DVNat (S n) /\ expr.interp ctx e (DVNat n).
+    Proof.
+      intros ctx e v H. unfold one_plus in H. inversion H; subst.
+      lazymatch goal with Hargs : Forall2 _ [ e ] _ |- _ => inversion Hargs; subst end.
+      lazymatch goal with Hrest : Forall2 _ [] _ |- _ => inversion Hrest; subst end.
+      lazymatch goal with
+      | Hfn : interp_fun _ [ ?w ] = Some _ |- _ =>
+          destruct w; cbn in Hfn; try discriminate; injection Hfn as <-
+      end.
+      eauto.
     Qed.
 
     (* Global facts of the IR database at time [t], as derived by the target *)
@@ -687,5 +702,135 @@ Section WithContext'.
         + assumption.
       - assumption.
     Qed.
+    Lemma init_rule_interp_inv : forall rl0 nf l,
+        match rl0 with
+        | rule.impl [ concl ] [] =>
+            match concl.(clause.rel) with
+            | glob_rel _ => True
+            | aux_rel _ => False
+            end
+        | _ => False
+        end ->
+        rule.interp (lower_init_rule rl0) nf l ->
+        exists c g0 vs ctx',
+          rl0 = rule.impl [ c ] [] /\
+            c.(clause.rel) = glob_rel g0 /\
+            nf.(normal_fact.rel) = glob_rel' g0 /\
+            nf.(normal_fact.args) = DVNat 0 :: vs /\
+            Forall2 (expr.interp (reify_context ctx')) c.(clause.args) vs /\
+            l = [].
+    Proof.
+      intros rl0 nf l Hwf Hi.
+      destruct rl0 as [concls hyps | ]; cbn in Hwf, Hi; [ | contradiction ].
+      destruct concls as [ | c [ | ] ]; cbn in Hwf, Hi; try contradiction.
+      destruct hyps; cbn in Hwf, Hi; [ | contradiction ].
+      destruct c as [crel cargs]. cbn in Hwf.
+      destruct crel as [ g0 | a0 ]; [ | contradiction ].
+      apply rule_impl_interp_inv in Hi.
+      destruct Hi as [ctx' [fs0 [Hc [Hhyps ->]]]].
+      inversion Hhyps; subst. cbn [map].
+      unfold clause.interp in Hc. destruct Hc as [Hrel Hargs].
+      cbn [lower_init_clause mk_clause' clause.rel clause.args lower_rel] in Hrel, Hargs.
+      inversion Hargs; subst.
+      lazymatch goal with
+      | Hz : expr.interp ctx' zero ?tv, Hrest : Forall2 _ (map lower_dexpr cargs) ?ws |- _ =>
+          apply interp_zero in Hz; subst tv;
+          exists {| clause.rel := glob_rel g0; clause.args := cargs |}, g0, ws, ctx'
+      end.
+      cbn [clause.rel clause.args].
+      repeat split; try reflexivity; [ symmetry; assumption | ].
+      apply reify_context_interp_exprs. assumption.
+    Qed.
+
+    Lemma lower_dprog_sound :
+      forall (var_ar : list nat) aux (pr : dprog),
+        dprog_wf var_ar aux pr ->
+        forall (g : global_rel) (us : list dvalue) (ts : nat),
+          program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False)
+            (fact.normal {| normal_fact.rel := glob_rel' g;
+                            normal_fact.args := DVNat ts :: us |}) ->
+          dprog_impl pr ts (mk_fact (glob_rel g) us).
+    Proof.
+      intros var_ar aux pr Hwf g us ts. revert g us.
+      induction ts as [ | ts IHts ]; intros g us Hd;
+        (apply pftree.invert in Hd; destruct Hd as [ [] | [l [Hstep Hall]] ]);
+        inversion Hstep as [nf hyps Hex Heqf | mf hyps Hex Heqf]; subst;
+        try (cbn in Hex; inversion Hex; fail);
+        rewrite Exists_exists in Hex; destruct Hex as [rl [Hin Hi]];
+        cbn [tgt_program program.rules] in Hin;
+        pose proof Hin as Hin'; apply in_lower_dprog in Hin';
+        destruct Hin' as [ [rl0 [Hin0 ->]] | [b [blk [Hblk Hcases]]] ].
+      - (* time 0, an init rule *)
+        destruct Hwf as [Hinit _].
+        unfold init_module_wf in Hinit. destruct Hinit as [Hinit _].
+        rewrite Forall_forall in Hinit. specialize (Hinit _ Hin0).
+        assert (Hshape :
+                 match rl0 with
+                 | rule.impl [ concl ] [] =>
+                     match concl.(clause.rel) with
+                     | glob_rel _ => True
+                     | aux_rel _ => False
+                     end
+                 | _ => False
+                 end).
+        { destruct rl0 as [concls0 hyps0 | ]; cbn in Hinit |- *; [ | contradiction ].
+          destruct concls0 as [ | c0 [ | ] ]; cbn in Hinit |- *; try contradiction.
+          destruct hyps0; cbn in Hinit |- *; [ | contradiction ].
+          destruct c0 as [crel0 cargs0]; cbn in Hinit |- *.
+          destruct crel0; [ exact I | contradiction ]. }
+        pose proof (init_rule_interp_inv _ _ _ Hshape Hi)
+          as [c [g0 [vs [ctx' [-> [Hcrel [Hnfrel [Hnfargs [Hvals ->]]]]]]]]].
+        cbn [normal_fact.rel normal_fact.args] in Hnfrel, Hnfargs.
+        assert (g0 = g) by (apply glob_rel'_inj; congruence). subst g0.
+        assert (vs = us) by (injection Hnfargs; auto). subst vs.
+        cbn [dprog_impl dblocks_impl].
+        eapply pftree.step with (l := []).
+        + apply program.rule_step. rewrite Exists_exists.
+          exists (rule.impl [ c ] []). split; [ exact Hin0 | ].
+          change (@nil fact) with (map fact.normal (@nil ir_normal_fact)).
+          apply rule.interp_impl with (ctx := reify_context ctx').
+          * apply Exists_cons_hd. unfold clause.interp.
+            cbn [mk_fact normal_fact.rel normal_fact.args].
+            split; assumption.
+          * constructor.
+        + constructor.
+      - (* time 0, a block rule: impossible, they conclude at a successor time *)
+        admit.
+      - (* time S ts, an init rule: impossible, it concludes at time 0 *)
+        exfalso.
+        destruct Hwf as [Hinit _].
+        unfold init_module_wf in Hinit. destruct Hinit as [Hinit _].
+        rewrite Forall_forall in Hinit. specialize (Hinit _ Hin0).
+        assert (Hshape :
+                 match rl0 with
+                 | rule.impl [ concl ] [] =>
+                     match concl.(clause.rel) with
+                     | glob_rel _ => True
+                     | aux_rel _ => False
+                     end
+                 | _ => False
+                 end).
+        { destruct rl0 as [concls0 hyps0 | ]; cbn in Hinit |- *; [ | contradiction ].
+          destruct concls0 as [ | c0 [ | ] ]; cbn in Hinit |- *; try contradiction.
+          destruct hyps0; cbn in Hinit |- *; [ | contradiction ].
+          destruct c0 as [crel0 cargs0]; cbn in Hinit |- *.
+          destruct crel0; [ exact I | contradiction ]. }
+        pose proof (init_rule_interp_inv _ _ _ Hshape Hi)
+          as [c [g0 [vs [ctx' [-> [Hcrel [Hnfrel [Hnfargs _]]]]]]]].
+        cbn [normal_fact.args] in Hnfargs. discriminate.
+      - (* time S ts, a block rule *)
+        admit.
+    Admitted.
+
+    Lemma lower_dprog_complete :
+      forall (var_ar : list nat) aux (pr : dprog),
+        dprog_wf var_ar aux pr ->
+        forall (g : global_rel) (us : list dvalue) (ts : nat),
+          dprog_impl pr ts (mk_fact (glob_rel g) us) ->
+          program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False)
+            (fact.normal {| normal_fact.rel := glob_rel' g;
+                            normal_fact.args := DVNat ts :: us |}).
+    Admitted.
+
   End WithIRContext.
 End WithContext'.
