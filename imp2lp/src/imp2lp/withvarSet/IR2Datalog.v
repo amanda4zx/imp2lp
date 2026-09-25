@@ -245,6 +245,191 @@ Section WithContext'.
       apply Forall_apply_with_idx. intros i blk _. apply lower_dblock_impl.
   Qed.
 
+  (* ===== Decomposing the generated program ===== *)
+
+  Lemma rule_impl_interp_inv : forall c hyps f fs,
+      rule.interp (rule.impl [ c ] hyps) f fs ->
+      exists ctx fs0,
+        clause.interp ctx c f /\
+          Forall2 (clause.interp ctx) hyps fs0 /\
+          fs = map fact.normal fs0.
+  Proof.
+    intros c hyps f fs H. inversion H; subst.
+    lazymatch goal with He : Exists _ [ c ] |- _ => inversion He; subst end;
+      [ | lazymatch goal with H' : Exists _ [] |- _ => inversion H' end ].
+    eauto.
+  Qed.
+
+  Lemma rule_impl_nil_no_interp : forall f fs,
+      rule.interp (rule.impl [] []) f fs -> False.
+  Proof.
+    intros f fs H. inversion H; subst.
+    lazymatch goal with He : Exists _ [] |- _ => inversion He end.
+  Qed.
+
+  Lemma in_lower_dprog : forall var_ar pr rl,
+      In rl (lower_dprog var_ar pr) ->
+      (exists rl0, In rl0 pr.(dprog_init).(program.rules) /\ rl = lower_init_rule rl0) \/
+        (exists b blk,
+            nth_error pr.(dprog_blks) b = Some blk /\
+              ((exists x n m rl0,
+                   nth_error var_ar x = Some n /\
+                     nth_error blk.(dblock_asgns) x = Some m /\
+                     In rl0 m.(program.rules) /\
+                     rl = lower_rule b (Some x) rl0) \/
+                 (exists x n, nth_error var_ar x = Some n /\
+                         rl = mk_mut_update_rule b x n) \/
+                 In rl (lower_flow b blk.(dblock_fl)))).
+  Proof.
+    intros var_ar pr rl Hin. unfold lower_dprog in Hin.
+    apply in_app_or in Hin. destruct Hin as [Hin | Hin].
+    - left. rewrite in_map_iff in Hin. destruct Hin as [rl0 [<- Hin0]]. eauto.
+    - right. unfold lower_dblocks in Hin.
+      apply In_apply_with_idx in Hin. destruct Hin as [b [blk [Hnth Hin]]].
+      exists b, blk. split; [ assumption | ].
+      unfold lower_dblock in Hin. apply in_app_or in Hin.
+      destruct Hin as [Hin | Hin]; [ | auto ].
+      unfold lower_asgns in Hin.
+      apply In_apply_with_idx in Hin. destruct Hin as [x [m [Hm Hin]]].
+      destruct (nth_error var_ar x) as [n | ] eqn:En; [ | contradiction ].
+      destruct Hin as [<- | Hin]; [ right; left; eauto | ].
+      rewrite in_map_iff in Hin. destruct Hin as [rl0 [<- Hin0]].
+      left. exists x, n, m, rl0. auto.
+  Qed.
+
+  (* Equalities on the target's relations: the instance type blocks the usual
+     [discriminate], so state them at the underlying inductive. *)
+  Lemma glob_aux_disj : forall g b x a,
+      @eq rel' (glob_rel' g) (aux_rel' b x a) -> False.
+  Proof. intros. discriminate. Qed.
+
+  Lemma aux_rel'_inj : forall b x a b' x' a',
+      @eq rel' (aux_rel' b x a) (aux_rel' b' x' a') -> b = b' /\ x = x' /\ a = a'.
+  Proof. intros. injection H. auto. Qed.
+
+  (* The module a given (block, slot) pair compiles from *)
+  Definition module_of (pr : dprog) (b : nat) (x : option nat) : option module :=
+    match nth_error pr.(dprog_blks) b with
+    | Some blk =>
+        match x with
+        | Some i => nth_error blk.(dblock_asgns) i
+        | None => match blk.(dblock_fl) with
+                  | DFIf q _ _ => Some q
+                  | _ => None
+                  end
+        end
+    | None => None
+    end.
+
+  Ltac destruct_goal_rel Erel :=
+    lazymatch goal with
+    | |- context [ match ?t with
+                   | glob_rel _ => _
+                   | aux_rel _ => _
+                   end ] => destruct t eqn:Erel
+    end.
+
+  Lemma concl_aux_is_module_rule : forall var_ar aux pr rl f fs b x a,
+      dprog_wf var_ar aux pr ->
+      In rl (lower_dprog var_ar pr) ->
+      rule.interp rl f fs ->
+      f.(normal_fact.rel) = aux_rel' b x a ->
+      exists m rl0,
+        module_of pr b x = Some m /\ In rl0 m.(program.rules) /\ rl = lower_rule b x rl0.
+  Proof.
+    intros var_ar aux pr rl f fs b x a [Hinit Hblk] Hin Hi Hrel.
+    apply in_lower_dprog in Hin.
+    destruct Hin as [ [rl0 [Hin0 ->]] | [b0 [blk [Hnth Hcases]]] ].
+    - (* an init rule: its conclusion is a global relation *)
+      exfalso. unfold init_module_wf in Hinit. destruct Hinit as [Hinit _].
+      rewrite Forall_forall in Hinit. specialize (Hinit _ Hin0).
+      destruct rl0 as [concls hyps | ]; cbn in Hi;
+        [ | exfalso; eapply rule_impl_nil_no_interp; exact Hi ].
+      destruct concls as [ | c [ | ] ]; cbn in Hi, Hinit;
+        [ exfalso; eapply rule_impl_nil_no_interp; exact Hi
+        | | exfalso; eapply rule_impl_nil_no_interp; exact Hi ].
+      destruct hyps; cbn in Hi, Hinit;
+        [ | exfalso; eapply rule_impl_nil_no_interp; exact Hi ].
+      apply rule_impl_interp_inv in Hi. destruct Hi as [ctx [fs0 [Hc _]]].
+      unfold clause.interp in Hc. destruct Hc as [Hcrel _].
+      destruct c as [crel cargs].
+      cbn [lower_init_clause mk_clause' clause.rel] in Hcrel, Hinit.
+      destruct crel as [g0 | a0]; cbn [lower_rel] in Hcrel, Hinit.
+      + eapply glob_aux_disj. etransitivity; [ exact Hcrel | exact Hrel ].
+      + destruct Hinit.
+    - specialize (Hblk _ _ Hnth). destruct Hblk as [Hlen [Hasgn Hflow]].
+      destruct Hcases as [ Hasgn_rule | [ Hmut | Hflow_rule ] ].
+      + (* a rule of an assignment's module *)
+        destruct Hasgn_rule as [x0 [n [m [rl0 [Hn [Hm [Hin0 ->]]]]]]].
+        specialize (Hasgn _ _ _ Hm Hn). destruct Hasgn as [Hmwf _].
+        unfold module_wf in Hmwf. destruct Hmwf as [Hmwf _].
+        rewrite Forall_forall in Hmwf. specialize (Hmwf _ Hin0).
+        unfold concl_aux_arity_ok in Hmwf.
+        destruct rl0 as [concls hyps | ]; cbn in Hmwf; [ | contradiction ].
+        destruct concls as [ | c [ | ] ]; cbn in Hmwf; try contradiction.
+        cbn [lower_rule] in Hi.
+        apply rule_impl_interp_inv in Hi. destruct Hi as [ctx [fs0 [Hc _]]].
+        unfold clause.interp in Hc. destruct Hc as [Hcrel _].
+        destruct c as [crel cargs].
+        cbn [map lower_clause mk_clause' clause.rel] in Hcrel, Hmwf.
+        destruct crel as [g0 | a0]; cbn [lower_rel] in Hcrel, Hmwf.
+        * destruct Hmwf.
+        * exists m, (rule.impl [ {| clause.rel := aux_rel a0; clause.args := cargs |} ] hyps).
+          assert (Haux : @eq rel' (aux_rel' b0 (Some x0) a0) (aux_rel' b x a))
+            by (etransitivity; [ exact Hcrel | exact Hrel ]).
+          apply aux_rel'_inj in Haux. destruct Haux as [Hb [Hx Ha]]; subst.
+          unfold module_of. rewrite Hnth, Hm. auto.
+      + (* a mutable-variable update rule *)
+        exfalso. destruct Hmut as [x0 [n [Hn ->]]].
+        cbn [mk_mut_update_rule] in Hi.
+        apply rule_impl_interp_inv in Hi. destruct Hi as [ctx [fs0 [Hc _]]].
+        unfold clause.interp in Hc. destruct Hc as [Hcrel _].
+        cbn [mk_clause' clause.rel] in Hcrel.
+        eapply glob_aux_disj. etransitivity; [ exact Hcrel | exact Hrel ].
+      + (* a flow rule *)
+        destruct blk as [asgns fl]. cbn [dblock_fl] in *.
+        destruct fl as [ k | q k1 k2 | ]; cbn [lower_flow] in Hflow_rule.
+        * exfalso. destruct Hflow_rule as [<- | []].
+          apply rule_impl_interp_inv in Hi. destruct Hi as [ctx [fs0 [Hc _]]].
+          unfold clause.interp in Hc. destruct Hc as [Hcrel _].
+          cbn [mk_blk_active_clause mk_clause' clause.rel] in Hcrel.
+          eapply glob_aux_disj. etransitivity; [ exact Hcrel | exact Hrel ].
+        * apply in_app_or in Hflow_rule.
+          destruct Hflow_rule as [Hin0 | Hin0].
+          -- rewrite in_map_iff in Hin0. destruct Hin0 as [rl0 [<- Hin0]].
+             destruct Hflow as [Hmwf Haux0].
+             unfold module_wf in Hmwf. destruct Hmwf as [Hmwf _].
+             rewrite Forall_forall in Hmwf. specialize (Hmwf _ Hin0).
+             unfold concl_aux_arity_ok in Hmwf.
+             destruct rl0 as [concls hyps | ]; cbn in Hmwf; [ | contradiction ].
+             destruct concls as [ | c [ | ] ]; cbn in Hmwf; try contradiction.
+             cbn [lower_rule] in Hi.
+             apply rule_impl_interp_inv in Hi. destruct Hi as [ctx [fs0 [Hc _]]].
+             unfold clause.interp in Hc. destruct Hc as [Hcrel _].
+             destruct c as [crel cargs].
+             cbn [map lower_clause mk_clause' clause.rel] in Hcrel, Hmwf.
+             destruct crel as [g0 | a0]; cbn [lower_rel] in Hcrel, Hmwf.
+             ++ destruct Hmwf.
+             ++ exists q, (rule.impl [ {| clause.rel := aux_rel a0; clause.args := cargs |} ] hyps).
+                assert (Haux : @eq rel' (aux_rel' b0 None a0) (aux_rel' b x a))
+                  by (etransitivity; [ exact Hcrel | exact Hrel ]).
+                apply aux_rel'_inj in Haux. destruct Haux as [Hb [Hx Ha]]; subst.
+                unfold module_of. rewrite Hnth. cbn [dblock_fl]. auto.
+          -- exfalso. cbn in Hin0.
+             destruct Hin0 as [<- | [<- | []]];
+               apply rule_impl_interp_inv in Hi;
+               destruct Hi as [ctx [fs0 [Hc _]]];
+               unfold clause.interp in Hc; destruct Hc as [Hcrel _];
+               cbn [mk_blk_active_clause mk_clause' clause.rel] in Hcrel;
+               eapply glob_aux_disj; etransitivity; [ exact Hcrel | exact Hrel
+                                                    | exact Hcrel | exact Hrel ].
+        * exfalso. destruct Hflow_rule as [<- | []].
+          apply rule_impl_interp_inv in Hi. destruct Hi as [ctx [fs0 [Hc _]]].
+          unfold clause.interp in Hc. destruct Hc as [Hcrel _].
+          cbn [mk_clause' clause.rel] in Hcrel.
+          eapply glob_aux_disj. etransitivity; [ exact Hcrel | exact Hrel ].
+  Qed.
+
   Section WithIRContext.
     Context {context : map.map dvar dvalue} {context_ok : map.ok context}.
 

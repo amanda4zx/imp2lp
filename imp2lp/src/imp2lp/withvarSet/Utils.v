@@ -43,3 +43,20 @@ Proof.
   - injection Hnth as ->. eauto.
   - auto.
 Qed.
+
+Lemma In_apply_with_idx' : forall A B (f : nat -> A -> list B) l n x,
+    In x (apply_with_idx' f n l) ->
+    exists i a, nth_error l i = Some a /\ In x (f (n + i) a).
+Proof.
+  induction l; cbn; intros n x Hin; [ contradiction | ].
+  apply in_app_or in Hin. destruct Hin as [Hin | Hin].
+  - exists 0, a. rewrite PeanoNat.Nat.add_0_r. auto.
+  - apply IHl in Hin. destruct Hin as [i [a' [Hnth Hin]]].
+    exists (S i), a'. split; [ assumption | ].
+    rewrite <- PeanoNat.Nat.add_succ_comm. assumption.
+Qed.
+
+Lemma In_apply_with_idx : forall A B (f : nat -> A -> list B) l x,
+    In x (apply_with_idx f l) ->
+    exists i a, nth_error l i = Some a /\ In x (f i a).
+Proof. intros. apply In_apply_with_idx' in H. exact H. Qed.
