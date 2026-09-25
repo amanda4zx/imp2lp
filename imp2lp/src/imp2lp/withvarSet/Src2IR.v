@@ -1,6 +1,6 @@
 From imp2lp.withvarSet Require Import SrcLang Intermediate Utils.
 From imp2lp Require Import MyTactics Value.
-From Stdlib Require Import List String Lia.
+From Stdlib Require Import List String ZArith Lia.
 From Datalog Require Import Pftree Datalog.
 From coqutil Require Import Map.Interface Tactics.case_match Result.
 
@@ -1070,39 +1070,100 @@ Section WithMap.
     apply (store_ctx'_get g_str 0 x v Hnth).
   Qed.
 
-  (* Bind the attributes of one row to a row variable *)
-  Fixpoint row_ctx (ctx : context) (x : string) (r : list (string * Value.value)) : context :=
+  (* Bind the attributes of one row to datalog variables *)
+  Fixpoint vars_ctx (mk : string -> dvar) (ctx : context)
+    (r : list (string * Value.value)) : context :=
     match r with
     | [] => ctx
-    | (attr, v) :: r' => map.put (row_ctx ctx x r') (access_var x attr) (atomic_dvalue v)
+    | (attr, v) :: r' => map.put (vars_ctx mk ctx r') (mk attr) (atomic_dvalue v)
     end.
 
-  Lemma row_ctx_get_mut : forall r ctx x y,
-      map.get (row_ctx ctx x r) (mut_var y) = map.get ctx (mut_var y).
+  Definition row_ctx (ctx : context) (x : string) := vars_ctx (access_var x) ctx.
+  Definition attrs_ctx (ctx : context) := vars_ctx attr_var ctx.
+
+  Lemma vars_ctx_get_ne : forall (mk : string -> dvar) r ctx y,
+      (forall a, mk a <> y) ->
+      map.get (vars_ctx mk ctx r) y = map.get ctx y.
   Proof.
-    induction r as [ | [attr v] r IH ]; cbn; intros; [ reflexivity | ].
-    rewrite map.get_put_diff by discriminate. auto.
+    induction r as [ | [attr v] r IH ]; cbn; intros ctx y Hne; [ reflexivity | ].
+    rewrite map.get_put_diff by (specialize (Hne attr); congruence). auto.
   Qed.
 
-  Lemma row_ctx_get_other : forall r ctx x y attr,
-      x <> y ->
-      map.get (row_ctx ctx x r) (access_var y attr) = map.get ctx (access_var y attr).
-  Proof.
-    induction r as [ | [a v] r IH ]; cbn; intros ctx x y attr Hne; [ reflexivity | ].
-    rewrite map.get_put_diff by congruence. auto.
-  Qed.
-
-  Lemma row_ctx_get : forall r ctx x attr v,
+  Lemma vars_ctx_get : forall (mk : string -> dvar) r ctx attr v,
+      (forall a b, mk a = mk b -> a = b) ->
       access_record r attr = Success v ->
-      map.get (row_ctx ctx x r) (access_var x attr) = Some (atomic_dvalue v).
+      map.get (vars_ctx mk ctx r) (mk attr) = Some (atomic_dvalue v).
   Proof.
-    induction r as [ | [a v0] r IH ]; cbn; intros ctx x attr v H; [ discriminate | ].
+    induction r as [ | [a v0] r IH ]; cbn; intros ctx attr v Hinj H; [ discriminate | ].
     destruct (String.eqb attr a) eqn:E.
     - apply String.eqb_eq in E. subst. injection H as <-. apply map.get_put_same.
     - rewrite map.get_put_diff.
       + auto.
-      + intros Heq; injection Heq as Heq; subst;
-          rewrite String.eqb_refl in E; discriminate.
+      + intros Heq. apply Hinj in Heq. subst.
+        rewrite String.eqb_refl in E. discriminate.
+  Qed.
+
+  Lemma vars_interp_put :
+    forall (mk : string -> dvar) (ctx : context) (attrs : list string) ws y dv,
+      (forall a b, mk a = mk b -> a = b) ->
+      ~ In y attrs ->
+      Forall2 (expr.interp ctx) (map (fun a => expr.var (mk a)) attrs) ws ->
+      Forall2 (expr.interp (map.put ctx (mk y) dv))
+        (map (fun a => expr.var (mk a)) attrs) ws.
+  Proof.
+    induction attrs as [ | a attrs IH ]; cbn; intros ws y dv Hinj Hni H;
+      inversion H; subst; [ apply Forall2_nil | ].
+    apply Forall2_cons.
+    - lazymatch goal with Hi : expr.interp ctx (expr.var (mk a)) _ |- _ =>
+        inversion Hi; subst end.
+      constructor. rewrite map.get_put_diff.
+      + assumption.
+      + intros Heq. apply Hinj in Heq. subst. apply Hni. left. reflexivity.
+    - apply IH; [ assumption | | assumption ].
+      intros Hin. apply Hni. right. assumption.
+  Qed.
+
+  Lemma vars_ctx_interp : forall (mk : string -> dvar) r ctx,
+      (forall a b, mk a = mk b -> a = b) ->
+      NoDup (map fst r) ->
+      Forall2 (expr.interp (vars_ctx mk ctx r))
+        (map (fun a => expr.var (mk a)) (map fst r))
+        (map (fun p => atomic_dvalue (snd p)) r).
+  Proof.
+    induction r as [ | [attr v] r IH ]; cbn; intros ctx Hinj Hnd;
+      [ apply Forall2_nil | ].
+    inversion Hnd; subst.
+    apply Forall2_cons.
+    - constructor. apply map.get_put_same.
+    - apply vars_interp_put; [ assumption | assumption | ]. apply IH; assumption.
+  Qed.
+
+  Lemma access_var_inj : forall x a b, access_var x a = access_var x b -> a = b.
+  Proof. intros x a b H. injection H as H. assumption. Qed.
+
+  Lemma attr_var_inj : forall a b, attr_var a = attr_var b -> a = b.
+  Proof. intros a b H. injection H as H. assumption. Qed.
+
+  Lemma row_ctx_models_str : forall (ctx : context) x r g_str,
+      models_str ctx g_str -> models_str (row_ctx ctx x r) g_str.
+  Proof.
+    intros ctx x r g_str H y v dv Hnth Hlow. unfold row_ctx.
+    rewrite vars_ctx_get_ne by discriminate. eapply H; eassumption.
+  Qed.
+
+  Lemma row_ctx_models_env : forall (ctx : context) x r,
+      NoDup (map fst r) ->
+      models_env (row_ctx ctx x r) (map.put map.empty x (VRecord r)).
+  Proof.
+    intros ctx x r Hnd y r0 attr v dv Hget Hacc Hlow.
+    destruct (String.eqb y x) eqn:Ey.
+    - apply String.eqb_eq in Ey. subst y.
+      rewrite map.get_put_same in Hget. injection Hget as <-.
+      apply lower_atomic_value_single_inv in Hlow. subst dv.
+      unfold row_ctx. apply vars_ctx_get; [ apply access_var_inj | assumption ].
+    - rewrite map.get_put_diff in Hget
+        by (intros Heq; subst; rewrite String.eqb_refl in Ey; discriminate).
+      rewrite map.get_empty in Hget. discriminate.
   Qed.
 
   (* ===== Lowering arithmetic expressions ===== *)
@@ -1400,6 +1461,451 @@ Section WithMap.
       { eapply Hme; [ exact Ex | exact Er | ].
         eapply lower_atomic_value_eq; eassumption. }
       congruence.
+  Qed.
+
+  (* ===== Lowering predicates ===== *)
+
+  Lemma value_eqb_spec_eq : forall v1 v2 b,
+      (b = true <-> v1 = v2) -> value_eqb v1 v2 = b.
+  Proof.
+    intros v1 v2 b [Hbt Htb]. destruct b.
+    - specialize (Hbt eq_refl). subst v2. apply value_eqb_refl.
+    - destruct (value_eqb v1 v2) eqn:E; [ | reflexivity ].
+      apply value_eqb_eq in E. specialize (Htb E). discriminate.
+  Qed.
+
+  Lemma value_eqb_int : forall z1 z2, value_eqb (VInt z1) (VInt z2) = Z.eqb z1 z2.
+  Proof.
+    intros. apply value_eqb_spec_eq. split.
+    - intros H. apply Z.eqb_eq in H. subst. reflexivity.
+    - intros H. injection H as ->. apply Z.eqb_refl.
+  Qed.
+
+  Lemma value_eqb_bool : forall b1 b2, value_eqb (VBool b1) (VBool b2) = Bool.eqb b1 b2.
+  Proof.
+    intros. apply value_eqb_spec_eq. split.
+    - intros H. apply Bool.eqb_prop in H. subst. reflexivity.
+    - intros H. injection H as ->. apply Bool.eqb_reflx.
+  Qed.
+
+  Lemma value_eqb_string : forall s1 s2,
+      value_eqb (VString s1) (VString s2) = String.eqb s1 s2.
+  Proof.
+    intros. apply value_eqb_spec_eq. split.
+    - intros H. apply String.eqb_eq in H. subst. reflexivity.
+    - intros H. injection H as ->. apply String.eqb_refl.
+  Qed.
+
+  Definition tenv_extends (Genv' Genv : tenv) : Prop :=
+    forall x t, map.get Genv x = Some t -> map.get Genv' x = Some t.
+
+  Lemma tenv_extends_refl : forall Genv, tenv_extends Genv Genv.
+  Proof. intros Genv x t H. exact H. Qed.
+
+  Lemma compute_type_of_aexpr_agree : forall g_sig Genv Genv' a t,
+      type_of_aexpr g_sig Genv a t ->
+      tenv_extends Genv' Genv ->
+      compute_type_of_aexpr g_sig Genv' a = t.
+  Proof.
+    intros g_sig Genv Genv' a t Hty Hext.
+    destruct Hty; cbn; try reflexivity.
+    - rewrite_l_to_r. reflexivity.
+    - apply Hext in H. rewrite H. rewrite_l_to_r. reflexivity.
+  Qed.
+
+  Lemma lower_pexpr_complete :
+    forall g_sig Genv Genv' p g_str env (ctx : context),
+      well_typed_pexpr g_sig Genv p ->
+      tenv_extends Genv' Genv ->
+      sig_wf g_sig -> tenv_wf Genv -> str_wf g_sig g_str -> venv_wf Genv env ->
+      models_str ctx g_str -> models_env ctx env ->
+      expr.interp ctx (fst (lower_pexpr g_sig Genv' p))
+        (DVBool (interp_pexpr g_str env p)).
+  Proof.
+    intros g_sig Genv Genv' p g_str env ctx Hty Hext Hsig Hgenv Hstr Henv Hms Hme.
+    destruct Hty as [ e1 e2 Hty1 Hty2 | e1 e2 t Hty1 Hty2 ];
+      pose proof (lower_aexpr_complete _ _ _ _ _ _ _ Hty1 Hsig Hgenv Hstr Henv Hms Hme)
+        as Hi1;
+      pose proof (lower_aexpr_complete _ _ _ _ _ _ _ Hty2 Hsig Hgenv Hstr Henv Hms Hme)
+        as Hi2;
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1;
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2;
+      cbn [lower_pexpr fst interp_pexpr];
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2));
+      cbn [fst snd].
+    - (* PLt *)
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in Hi1, Hi2.
+      econstructor.
+      { apply Forall2_cons; [ exact Hi1 | ].
+        apply Forall2_cons; [ exact Hi2 | ].
+        apply Forall2_nil. }
+      reflexivity.
+    - (* PEq *)
+      erewrite compute_type_of_aexpr_agree by eassumption.
+      pose proof (type_of_aexpr_atomic _ _ _ _ Hty1) as Hat.
+      destruct t; cbn in Hat; try contradiction;
+        atomic_value_of Hv1; atomic_value_of Hv2;
+        cbn [atomic_dvalue] in Hi1, Hi2;
+        (econstructor;
+         [ apply Forall2_cons; [ exact Hi1 | ];
+           apply Forall2_cons; [ exact Hi2 | ];
+           apply Forall2_nil
+         | ]).
+      + cbn [eq_fn interp_fn interp_Bfn option_map].
+        rewrite value_eqb_int. reflexivity.
+      + cbn [eq_fn interp_fn interp_Bfn option_map].
+        rewrite value_eqb_bool. reflexivity.
+      + cbn [eq_fn interp_fn interp_Bfn option_map].
+        rewrite value_eqb_string. reflexivity.
+  Qed.
+
+  Lemma lower_pexpr_hyps_complete :
+    forall g_sig Genv Genv' p g_str (ctx : context) db,
+      well_typed_pexpr g_sig Genv p ->
+      str_wf g_sig g_str ->
+      models_str ctx g_str -> db_has_str db g_str ->
+      clauses_hold ctx db (snd (lower_pexpr g_sig Genv' p)).
+  Proof.
+    intros g_sig Genv Genv' p g_str ctx db Hty Hstr Hms Hdb.
+    unfold clauses_hold in *.
+    destruct Hty as [ e1 e2 Hty1 Hty2 | e1 e2 t Hty1 Hty2 ];
+      pose proof (lower_aexpr_hyps_complete _ _ _ _ _ _ _ Hty1 Hstr Hms Hdb) as Hc1;
+      pose proof (lower_aexpr_hyps_complete _ _ _ _ _ _ _ Hty2 Hstr Hms Hdb) as Hc2;
+      unfold clauses_hold in Hc1, Hc2;
+      cbn [lower_pexpr snd];
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2));
+      cbn [fst snd]; rewrite Forall_app; split; assumption.
+  Qed.
+
+  Lemma lower_pexpr_sound :
+    forall g_sig Genv Genv' p g_str env (ctx : context) db dv,
+      well_typed_pexpr g_sig Genv p ->
+      tenv_extends Genv' Genv ->
+      sig_wf g_sig -> tenv_wf Genv -> str_wf g_sig g_str -> venv_wf Genv env ->
+      db_reads_str db g_str ->
+      clauses_hold ctx db (snd (lower_pexpr g_sig Genv' p)) ->
+      models_env ctx env ->
+      expr.interp ctx (fst (lower_pexpr g_sig Genv' p)) dv ->
+      dv = DVBool (interp_pexpr g_str env p).
+  Proof.
+    intros g_sig Genv Genv' p g_str env ctx db dv Hty Hext Hsig Hgenv Hstr Henv
+      Hread Hc Hme Hint.
+    destruct Hty as [ e1 e2 Hty1 Hty2 | e1 e2 t Hty1 Hty2 ];
+      cbn [lower_pexpr fst snd] in Hc, Hint;
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)) in Hc, Hint;
+      cbn [fst snd] in Hc, Hint;
+      unfold clauses_hold in Hc; rewrite Forall_app in Hc;
+      destruct Hc as [Hc1 Hc2];
+      apply interp_app_inv in Hint; destruct Hint as [ws [Hws Hfn]];
+      apply Forall2_pair_inv in Hws;
+      destruct Hws as [w1 [w2 [-> [Hw1 Hw2]]]];
+      pose proof (lower_aexpr_sound _ _ _ _ _ _ _ _ _ Hty1 Hsig Hgenv Hstr Henv
+                    Hread Hc1 Hme Hw1) as Hs1;
+      pose proof (lower_aexpr_sound _ _ _ _ _ _ _ _ _ Hty2 Hsig Hgenv Hstr Henv
+                    Hread Hc2 Hme Hw2) as Hs2;
+      subst w1 w2;
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1;
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2;
+      cbn [interp_pexpr].
+    - (* PLt *)
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in Hfn. cbn in Hfn. injection Hfn as <-. reflexivity.
+    - (* PEq *)
+      erewrite compute_type_of_aexpr_agree in Hfn by eassumption.
+      pose proof (type_of_aexpr_atomic _ _ _ _ Hty1) as Hat.
+      destruct t; cbn in Hat; try contradiction;
+        atomic_value_of Hv1; atomic_value_of Hv2;
+        cbn [atomic_dvalue] in Hfn; cbn in Hfn; injection Hfn as <-.
+      + rewrite value_eqb_int. reflexivity.
+      + rewrite value_eqb_bool. reflexivity.
+      + rewrite value_eqb_string. reflexivity.
+  Qed.
+
+  (* ===== Lowering record construction ===== *)
+
+  Lemma lower_rexpr_cols_complete :
+    forall g_sig Genv (l : list (string * SrcLang.aexpr)) (tl : list (string * type))
+      g_str env (ctx : context),
+      Forall2 (fun ep tp => type_of_aexpr g_sig Genv (snd ep) (snd tp)) l tl ->
+      Forall (fun p => is_atomic_type (snd p)) tl ->
+      sig_wf g_sig -> tenv_wf Genv -> str_wf g_sig g_str -> venv_wf Genv env ->
+      models_str ctx g_str -> models_env ctx env ->
+      Forall2 (expr.interp ctx)
+        (map (fun '(_, a) => fst (lower_aexpr a)) l)
+        (flat_map lower_atomic_value
+           (map snd (map (fun '(s, a) => (s, interp_aexpr g_str env a)) l))).
+  Proof.
+    intros g_sig Genv l tl g_str env ctx Hty Hat Hsig Hgenv Hstr Henv Hms Hme.
+    induction Hty as [ | ep tp l' tl' Hep Hall IH ]; cbn [map flat_map];
+      [ apply Forall2_nil | ].
+    inversion Hat as [ | ? ? Hatp Hatl ]; subst.
+    destruct ep as [s a]; destruct tp as [s' t]; cbn [snd] in *.
+    pose proof (aexpr_type_sound _ _ _ _ Hep Hsig Hgenv g_str env Hstr Henv) as Hv.
+    erewrite lower_atomic_value_eq by eassumption. cbn [app].
+    apply Forall2_cons.
+    - eapply lower_aexpr_complete; eassumption.
+    - apply IH. assumption.
+  Qed.
+
+  Lemma lower_rexpr_cols_hyps :
+    forall g_sig Genv (l : list (string * SrcLang.aexpr)) (tl : list (string * type))
+      g_str (ctx : context) db,
+      Forall2 (fun ep tp => type_of_aexpr g_sig Genv (snd ep) (snd tp)) l tl ->
+      str_wf g_sig g_str ->
+      models_str ctx g_str -> db_has_str db g_str ->
+      clauses_hold ctx db (flat_map (fun '(_, a) => snd (lower_aexpr a)) l).
+  Proof.
+    intros g_sig Genv l tl g_str ctx db Hty Hstr Hms Hdb.
+    unfold clauses_hold in *.
+    induction Hty as [ | ep tp l' tl' Hep Hall IH ]; cbn [flat_map];
+      [ apply Forall_nil | ].
+    destruct ep as [s a]; cbn [snd] in *.
+    rewrite Forall_app. split; [ | exact IH ].
+    eapply lower_aexpr_hyps_complete; eassumption.
+  Qed.
+
+  Lemma lower_rexpr_cols_sound :
+    forall g_sig Genv (l : list (string * SrcLang.aexpr)) (tl : list (string * type))
+      g_str env (ctx : context) db vs,
+      Forall2 (fun ep tp => type_of_aexpr g_sig Genv (snd ep) (snd tp)) l tl ->
+      Forall (fun p => is_atomic_type (snd p)) tl ->
+      sig_wf g_sig -> tenv_wf Genv -> str_wf g_sig g_str -> venv_wf Genv env ->
+      db_reads_str db g_str ->
+      clauses_hold ctx db (flat_map (fun '(_, a) => snd (lower_aexpr a)) l) ->
+      models_env ctx env ->
+      Forall2 (expr.interp ctx) (map (fun '(_, a) => fst (lower_aexpr a)) l) vs ->
+      vs = flat_map lower_atomic_value
+             (map snd (map (fun '(s, a) => (s, interp_aexpr g_str env a)) l)).
+  Proof.
+    intros g_sig Genv l tl g_str env ctx db vs Hty Hat Hsig Hgenv Hstr Henv
+      Hread Hc Hme Hint.
+    revert vs Hc Hint. unfold clauses_hold in *.
+    induction Hty as [ | ep tp l' tl' Hep Hall IH ]; intros vs Hc Hint;
+      cbn [map flat_map] in Hc, Hint |- *.
+    - inversion Hint; subst. reflexivity.
+    - inversion Hat as [ | ? ? Hatp Hatl ]; subst.
+      destruct ep as [s a]; destruct tp as [s' t]; cbn [snd] in *.
+      rewrite Forall_app in Hc. destruct Hc as [Hc1 Hc2].
+      inversion Hint as [ | ? w ? vs' Hw Hvs' ]; subst.
+      pose proof (lower_aexpr_sound _ _ _ _ _ _ _ _ _ Hep Hsig Hgenv Hstr Henv
+                    Hread Hc1 Hme Hw) as Hs.
+      pose proof (aexpr_type_sound _ _ _ _ Hep Hsig Hgenv g_str env Hstr Henv) as Hv.
+      erewrite lower_atomic_value_eq by eassumption. cbn [app].
+      subst w. f_equal. apply IH; assumption.
+  Qed.
+
+  Lemma lower_rexpr_concat : forall (r : SrcLang.rexpr),
+      snd (lower_rexpr r) =
+        flat_map (fun '(_, a) => snd (lower_aexpr a))
+          (match r with RRecord l => record_sort l end).
+  Proof.
+    destruct r as [l]. cbn [lower_rexpr snd].
+    rewrite flat_map_concat_map. reflexivity.
+  Qed.
+
+  (* ===== Building module derivations ===== *)
+
+  Lemma interp_incl : forall (rls rls' : list rule) db f,
+      incl rls rls' ->
+      program.interp (mk_module rls) db f ->
+      program.interp (mk_module rls') db f.
+  Proof.
+    intros rls rls' db f Hincl Hd.
+    eapply pftree.weaken; [ exact Hd | ].
+    intros y l Hstep.
+    inversion Hstep as [nf hyps Hex Heqf | mf hyps Hex Heqf]; subst.
+    - apply program.rule_step. cbn [mk_module program.rules] in Hex |- *.
+      rewrite Exists_exists in Hex |- *.
+      destruct Hex as [rl [Hin Hi]]. exists rl.
+      split; [ apply Hincl; assumption | assumption ].
+    - cbn [mk_module program.meta_rules] in Hex. inversion Hex.
+  Qed.
+
+  Lemma clauses_hold_facts : forall (ctx : context) db cs,
+      clauses_hold ctx db cs ->
+      exists fs, Forall2 (clause.interp ctx) cs fs /\
+            Forall (fun nf => db (fact.normal nf)) fs.
+  Proof.
+    intros ctx db cs H. unfold clauses_hold in H.
+    induction H as [ | c cs' Hc Hall IH ].
+    - exists []. split; constructor.
+    - destruct Hc as [nf [Hdb Hint]]. destruct IH as [fs [Hf1 Hf2]].
+      exists (nf :: fs). split; constructor; assumption.
+  Qed.
+
+  Lemma mk_rule_derives : forall (rls : list rule) db ctx c hyps fs nf,
+      In (mk_rule c hyps) rls ->
+      clause.interp ctx c nf ->
+      Forall2 (clause.interp ctx) hyps fs ->
+      Forall (fun nf0 => program.interp (mk_module rls) db (fact.normal nf0)) fs ->
+      program.interp (mk_module rls) db (fact.normal nf).
+  Proof.
+    intros rls db ctx c hyps fs nf Hin Hc Hhyps Hall.
+    eapply pftree.step with (l := map fact.normal fs).
+    - apply program.rule_step. cbn [mk_module program.rules]. rewrite Exists_exists.
+      exists (mk_rule c hyps). split; [ assumption | ].
+      apply rule.interp_impl with (ctx := ctx);
+        [ apply Exists_cons_hd; assumption | assumption ].
+    - rewrite Forall_map. assumption.
+  Qed.
+
+  Lemma mk_rule_derives_db : forall (rls : list rule) db ctx c hyps nf,
+      In (mk_rule c hyps) rls ->
+      clause.interp ctx c nf ->
+      clauses_hold ctx db hyps ->
+      program.interp (mk_module rls) db (fact.normal nf).
+  Proof.
+    intros rls db ctx c hyps nf Hin Hc Hh.
+    apply clauses_hold_facts in Hh. destruct Hh as [fs [Hf1 Hf2]].
+    eapply mk_rule_derives; [ eassumption | eassumption | eassumption | ].
+    eapply Forall_impl; [ | exact Hf2 ].
+    intros nf0 H0. apply pftree.leaf. exact H0.
+  Qed.
+
+  Lemma models_env_empty : forall (ctx : context), models_env ctx map.empty.
+  Proof.
+    intros ctx x r attr v dv H. rewrite map.get_empty in H. discriminate.
+  Qed.
+
+  (* ===== Set values as collections of rows ===== *)
+
+  Lemma lower_value_record : forall tl r,
+      Forall (fun p => is_atomic_type (snd p)) tl ->
+      type_of_value (VRecord r) (TRecord tl) ->
+      lower_value (VRecord r) = [map (fun p => atomic_dvalue (snd p)) r].
+  Proof.
+    intros tl r Hat Hty. cbn [lower_value]. f_equal.
+    inversion Hty; subst. eapply lower_record_cols; eassumption.
+  Qed.
+
+  Lemma lower_value_set_inv : forall tl l vs,
+      Forall (fun v => type_of_value v (TRecord tl)) l ->
+      Forall (fun p => is_atomic_type (snd p)) tl ->
+      In vs (lower_value (VSet l)) ->
+      exists r, In (VRecord r) l /\ type_of_value (VRecord r) (TRecord tl) /\
+           vs = map (fun p => atomic_dvalue (snd p)) r.
+  Proof.
+    intros tl l vs Hall Hat Hin. cbn [lower_value] in Hin.
+    rewrite in_flat_map in Hin. destruct Hin as [v [Hv Hvs]].
+    rewrite Forall_forall in Hall. pose proof (Hall _ Hv) as Hty.
+    pose proof Hty as Hty'. inversion Hty'; subst.
+    erewrite lower_value_record in Hvs by eassumption.
+    destruct Hvs as [ <- | [] ]. eauto.
+  Qed.
+
+  Lemma lower_value_set_intro : forall tl l r,
+      Forall (fun p => is_atomic_type (snd p)) tl ->
+      type_of_value (VRecord r) (TRecord tl) ->
+      In (VRecord r) l ->
+      In (map (fun p => atomic_dvalue (snd p)) r) (lower_value (VSet l)).
+  Proof.
+    intros tl l r Hat Hty Hin. cbn [lower_value]. rewrite in_flat_map.
+    exists (VRecord r). split; [ assumption | ].
+    erewrite lower_value_record by eassumption. left. reflexivity.
+  Qed.
+
+  Lemma type_wf_set_record : forall tl,
+      type_wf (TSet (TRecord tl)) ->
+      NoDup (map fst tl) /\ Forall (fun p => is_atomic_type (snd p)) tl.
+  Proof.
+    intros tl H. inversion H; subst.
+    lazymatch goal with Hr : type_wf (TRecord _) |- _ => inversion Hr; subst end.
+    split; assumption.
+  Qed.
+
+  Lemma row_ctx_models_env2 : forall (ctx : context) x1 r1 x2 r2,
+      x1 <> x2 ->
+      NoDup (map fst r1) -> NoDup (map fst r2) ->
+      models_env (row_ctx (row_ctx ctx x2 r2) x1 r1)
+        (map.put (map.put map.empty x1 (VRecord r1)) x2 (VRecord r2)).
+  Proof.
+    intros ctx x1 r1 x2 r2 Hne Hnd1 Hnd2 y r0 attr v dv Hget Hacc Hlow.
+    apply lower_atomic_value_single_inv in Hlow. subst dv.
+    destruct (String.eqb y x2) eqn:E2.
+    - apply String.eqb_eq in E2. subst y.
+      rewrite map.get_put_same in Hget. injection Hget as <-.
+      unfold row_ctx at 1.
+      rewrite vars_ctx_get_ne
+        by (intros a Heq; injection Heq as Heq; congruence).
+      apply vars_ctx_get; [ apply access_var_inj | assumption ].
+    - rewrite map.get_put_diff in Hget
+        by (intros Heq; subst; rewrite String.eqb_refl in E2; discriminate).
+      destruct (String.eqb y x1) eqn:E1.
+      + apply String.eqb_eq in E1. subst y.
+        rewrite map.get_put_same in Hget. injection Hget as <-.
+        unfold row_ctx at 1.
+        apply vars_ctx_get; [ apply access_var_inj | assumption ].
+      + rewrite map.get_put_diff in Hget
+          by (intros Heq; subst; rewrite String.eqb_refl in E1; discriminate).
+        rewrite map.get_empty in Hget. discriminate.
+  Qed.
+
+  Lemma true_rule_derives : forall (rls : list rule) db out_true,
+      In (mk_rule (mk_clause (aux_rel out_true)
+                     [expr.app (fnB (fn_BLit true)) []]) []) rls ->
+      program.interp (mk_module rls) db (mk_fact (aux_rel out_true) [DVBool true]).
+  Proof.
+    intros rls db out_true Hin.
+    eapply mk_rule_derives_db with (ctx := map.empty).
+    - eassumption.
+    - unfold clause.interp.
+      cbn [mk_rule mk_clause clause.rel clause.args mk_fact
+             normal_fact.rel normal_fact.args].
+      split; [ reflexivity | ].
+      apply Forall2_cons; [ | apply Forall2_nil ].
+      econstructor; [ apply Forall2_nil | reflexivity ].
+    - constructor.
+  Qed.
+
+  (* The predicate hypotheses of a filter or join rule *)
+  Lemma pexpr_hyps_derivable :
+    forall g_sig Genv Genv' (ps : list pexpr) g_str env (ctx : context) db
+      (rls : list rule) out_true,
+      Forall (well_typed_pexpr g_sig Genv) ps ->
+      tenv_extends Genv' Genv ->
+      sig_wf g_sig -> tenv_wf Genv -> str_wf g_sig g_str -> venv_wf Genv env ->
+      models_str ctx g_str -> models_env ctx env ->
+      db_has_str db g_str ->
+      forallb (fun p => interp_pexpr g_str env p) ps = true ->
+      program.interp (mk_module rls) db (mk_fact (aux_rel out_true) [DVBool true]) ->
+      exists fs,
+        Forall2 (clause.interp ctx)
+          (flat_map (fun '(p', hyps) => [mk_clause (aux_rel out_true) [p']] ++ hyps)
+             (map (lower_pexpr g_sig Genv') ps)) fs /\
+          Forall (fun nf => program.interp (mk_module rls) db (fact.normal nf)) fs.
+  Proof.
+    intros g_sig Genv Genv' ps g_str env ctx db rls out_true Hps Hext Hsig Hgenv
+      Hstr Henv Hms Hme Hdb Hall Htrue.
+    induction ps as [ | p ps IH ]; cbn [map flat_map].
+    - exists []. split; constructor.
+    - cbn [forallb] in Hall. apply Bool.andb_true_iff in Hall.
+      destruct Hall as [Hp Hall].
+      inversion Hps as [ | ? ? Hwp Hwps ]; subst.
+      destruct IH as [fs [Hfs1 Hfs2]]; [ assumption | assumption | ].
+      pose proof (lower_pexpr_hyps_complete _ _ Genv' _ _ _ _ Hwp Hstr Hms Hdb) as Hc.
+      apply clauses_hold_facts in Hc. destruct Hc as [fs0 [Hc1 Hc2]].
+      rewrite (surjective_pairing (lower_pexpr g_sig Genv' p)).
+      cbn [app].
+      exists ({| normal_fact.rel := aux_rel out_true;
+            normal_fact.args := [DVBool true] |} :: fs0 ++ fs).
+      split.
+      + apply Forall2_cons.
+        * unfold clause.interp.
+          cbn [mk_clause clause.rel clause.args normal_fact.rel normal_fact.args].
+          split; [ reflexivity | ].
+          apply Forall2_cons; [ | apply Forall2_nil ].
+          pose proof (lower_pexpr_complete _ _ Genv' _ _ _ _ Hwp Hext Hsig Hgenv
+                        Hstr Henv Hms Hme) as Hi.
+          rewrite Hp in Hi. exact Hi.
+        * apply Forall2_app; assumption.
+      + apply Forall_cons; [ exact Htrue | ].
+        rewrite Forall_app. split; [ | assumption ].
+        eapply Forall_impl; [ | exact Hc2 ].
+        intros nf0 H0. apply pftree.leaf. exact H0.
   Qed.
 
   (* ===== Correctness criteria =====
