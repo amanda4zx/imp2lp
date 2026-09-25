@@ -67,3 +67,23 @@ Lemma Forall2_map_l_inv : forall A B C (f : A -> B) (R : B -> C -> Prop) l l',
 Proof.
   induction l; cbn; intros l' H; inversion H; subst; constructor; auto.
 Qed.
+
+Lemma In_apply_with_idx_intro' : forall A B (f : nat -> A -> list B) l n i a x,
+    nth_error l i = Some a ->
+    In x (f (n + i) a) ->
+    In x (apply_with_idx' f n l).
+Proof.
+  induction l as [ | a0 l IHl ]; cbn; intros n i a x Hnth Hin;
+    [ destruct i; discriminate | ].
+  destruct i; cbn in Hnth.
+  - injection Hnth as <-. apply in_or_app. left.
+    rewrite PeanoNat.Nat.add_0_r in Hin. assumption.
+  - apply in_or_app. right. eapply IHl; [ eassumption | ].
+    rewrite <- PeanoNat.Nat.add_succ_comm in Hin. assumption.
+Qed.
+
+Lemma In_apply_with_idx_intro : forall A B (f : nat -> A -> list B) l i a x,
+    nth_error l i = Some a ->
+    In x (f i a) ->
+    In x (apply_with_idx f l).
+Proof. intros. eapply In_apply_with_idx_intro'; eassumption. Qed.
