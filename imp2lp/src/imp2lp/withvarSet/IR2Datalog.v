@@ -1,5 +1,5 @@
 From imp2lp.withvarSet Require Import Intermediate Utils.
-From Stdlib Require Import List String ZArith.
+From Stdlib Require Import List String ZArith Lia.
 From Datalog Require Import Pftree Datalog.
 From coqutil Require Import Map.Interface.
 
@@ -32,6 +32,8 @@ Defined.
 Definition ir_expr := @expr.expr dvar fn.
 Definition ir_clause := @clause.clause Intermediate.rel dvar fn.
 Definition ir_rule := @rule.rule Intermediate.rel dvar fn aggregator.
+Definition ir_fact := @fact.fact Intermediate.rel dvalue.
+Definition ir_normal_fact := @normal_fact.normal_fact Intermediate.rel dvalue.
 
 #[export] Instance tgt_relT : relT := rel'.
 #[export] Instance tgt_exprvarT : exprvarT := var'.
@@ -518,5 +520,172 @@ Section WithContext'.
                             normal_fact.args := DVNat ts :: us |}).
     Admitted.
 
+
+    (* Inverting an interpreted lowered clause: the timestamp column comes
+       first, and the remaining columns are the IR clause's arguments read in
+       the reified context. *)
+    Lemma lower_clause_interp_inv : forall b x ctx' c nf,
+        clause.interp ctx' (lower_clause b x c) nf ->
+        exists tv ws,
+          nf.(normal_fact.rel) = lower_rel b x c.(clause.rel) /\
+            nf.(normal_fact.args) = tv :: ws /\
+            expr.interp ctx' time tv /\
+            Forall2 (expr.interp (reify_context ctx')) c.(clause.args) ws.
+    Proof.
+      intros b x ctx' c nf H. unfold clause.interp in H. destruct H as [Hrel Hargs].
+      cbn [lower_clause mk_clause' clause.rel clause.args] in Hrel, Hargs.
+      inversion Hargs; subst.
+      lazymatch goal with
+      | Htv : expr.interp ctx' time ?tv0, Hrest : Forall2 _ (map lower_dexpr _) ?ws0 |- _ =>
+          exists tv0, ws0
+      end.
+      repeat split; try assumption.
+      - symmetry. assumption.
+      - apply reify_context_interp_exprs. assumption.
+    Qed.
+
+    (* Global facts of the IR database at time [t], as derived by the target *)
+    Definition glob_at (P : program) (t : nat) (f : ir_fact) : Prop :=
+      match f with
+      | fact.normal nf =>
+          match nf.(normal_fact.rel) with
+          | glob_rel g =>
+              program.interp P (fun _ => False)
+                (fact.normal {| normal_fact.rel := glob_rel' g;
+                                normal_fact.args := DVNat t :: nf.(normal_fact.args) |})
+          | aux_rel _ => False
+          end
+      | fact.meta _ => False
+      end.
+
+    Definition reify_rel' (r : rel') : Intermediate.rel :=
+      match r with
+      | glob_rel' g => glob_rel g
+      | aux_rel' _ _ a => aux_rel a
+      end.
+
+    Definition reify_nf (nf : @normal_fact.normal_fact rel' dvalue) : ir_normal_fact :=
+      {| normal_fact.rel := reify_rel' nf.(normal_fact.rel);
+         normal_fact.args := tl nf.(normal_fact.args) |}.
+
+    (* A derivation of an auxiliary fact at time [t] is a derivation inside the
+       corresponding module, from the global facts available at time [t]. *)
+    Lemma lower_rules_sound : forall var_ar aux pr,
+        dprog_wf var_ar aux pr ->
+        forall f,
+          program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False) f ->
+          match f with
+          | fact.normal nf =>
+              match nf.(normal_fact.rel) with
+              | aux_rel' b x a =>
+                  match nf.(normal_fact.args) with
+                  | DVNat t :: vs =>
+                      match module_of pr b x with
+                      | Some m =>
+                          program.interp m
+                            (glob_at (tgt_program (lower_dprog var_ar pr)) t)
+                            (mk_fact (aux_rel a) vs)
+                      | None => True
+                      end
+                  | _ => True
+                  end
+              | glob_rel' _ => True
+              end
+          | fact.meta _ => True
+          end.
+    Proof.
+      intros var_ar aux pr Hwf f Hd.
+      induction Hd as [ x Hq | x l Hstep Hall IH ]; [ contradiction | ].
+      destruct Hstep as [nf hyps Hex | mf hyps Hex ];
+        [ | cbn in Hex; inversion Hex ].
+      destruct (normal_fact.rel nf) as [ g | b x0 a ] eqn:Erel; [ exact I | ].
+      destruct (normal_fact.args nf) as [ | [ t | | | ] vs ] eqn:Eargs; try exact I.
+      destruct (module_of pr b x0) as [ m | ] eqn:Emod; [ | exact I ].
+      (* find the module rule that concluded this fact *)
+      rewrite Exists_exists in Hex. destruct Hex as [rl [Hin Hi]].
+      cbn [tgt_program program.rules] in Hin.
+      pose proof (concl_aux_is_module_rule _ _ _ _ _ _ _ _ _ Hwf Hin Hi Erel)
+        as [m' [rl0 [Emod' [Hin0 ->]]]].
+      assert (m' = m) by congruence. subst m'.
+      (* the module rule has one conclusion *)
+      assert (Hmwf : concl_aux_arity_ok (aux b x0) rl0).
+      { destruct Hwf as [_ Hblk].
+        unfold module_of in Emod.
+        destruct (nth_error (dprog_blks pr) b) as [blk | ] eqn:Eblk; [ | discriminate ].
+        specialize (Hblk _ _ Eblk). destruct Hblk as [Hlen [Hasgn Hflow]].
+        destruct x0 as [i | ].
+        - destruct (nth_error var_ar i) as [n | ] eqn:En.
+          + specialize (Hasgn _ _ _ Emod En). destruct Hasgn as [[Hmwf _] _].
+            rewrite Forall_forall in Hmwf. apply Hmwf. assumption.
+          + exfalso.
+            assert (Hlt : i < List.length (dblock_asgns blk))
+              by (apply nth_error_Some; congruence).
+            apply nth_error_None in En. lia.
+        - destruct (dblock_fl blk) as [ | q k1 k2 | ]; try discriminate.
+          injection Emod as <-. destruct Hflow as [[Hmwf _] _].
+          rewrite Forall_forall in Hmwf. apply Hmwf. assumption. }
+      destruct rl0 as [concls hyps0 | ]; cbn in Hmwf; [ | contradiction ].
+      destruct concls as [ | c [ | ] ]; cbn in Hmwf; try contradiction.
+      destruct c as [crel cargs]. cbn in Hmwf.
+      destruct crel as [ g0 | a0 ]; [ contradiction | ].
+      (* inspect the target-side derivation of this rule *)
+      apply rule_impl_interp_inv in Hi.
+      destruct Hi as [ctx' [fs0 [Hc [Hhyps ->]]]].
+      apply lower_clause_interp_inv in Hc.
+      destruct Hc as [tv [ws [Hcrel [Hcargs [Htime Hcvals]]]]].
+      cbn [clause.rel clause.args lower_rel] in Hcrel, Hcvals.
+      assert (Ha : a0 = a).
+      { assert (Heq : @eq rel' (aux_rel' b x0 a0) (aux_rel' b x0 a))
+          by (etransitivity; [ symmetry; exact Hcrel | exact Erel ]).
+        apply aux_rel'_inj in Heq. destruct Heq as [_ [_ H]]. exact H. }
+      subst a0.
+      assert (Htv : tv = DVNat t /\ ws = vs).
+      { rewrite Eargs in Hcargs. injection Hcargs as <- <-. auto. }
+      destruct Htv as [-> ->].
+      (* the hypotheses: IR clauses interpreted in the reified context *)
+      apply Forall2_map_l_inv in Hhyps.
+      assert (Hboth :
+               Forall2 (clause.interp (reify_context ctx')) hyps0 (map reify_nf fs0) /\
+                 Forall (program.interp m
+                           (glob_at (tgt_program (lower_dprog var_ar pr)) t))
+                   (map fact.normal (map reify_nf fs0))).
+      { clear Hmwf Hcvals Hcrel Hcargs Erel Eargs Hin Hin0. revert IH Hall.
+        induction Hhyps as [ | hc nf' hyps1 fs1 Hhc Hrest IHrest ];
+          cbn; intros IH Hall; [ split; constructor | ].
+        inversion IH as [ | ? ? IHhd IHtl ]; subst.
+        inversion Hall as [ | ? ? Hallhd Halltl ]; subst.
+        specialize (IHrest IHtl Halltl). destruct IHrest as [Hc1 Hc2].
+        destruct hc as [hcrel hcargs]. destruct nf' as [nfrel nfargs].
+        apply lower_clause_interp_inv in Hhc.
+        destruct Hhc as [tv' [ws' [Hrel' [Hargs' [Htime' Hvals']]]]].
+        cbn [normal_fact.rel normal_fact.args clause.rel clause.args] in Hrel', Hargs', Hvals'.
+        subst nfrel nfargs.
+        assert (tv' = DVNat t) by (eapply expr.interp_det; eassumption). subst tv'.
+        cbn [normal_fact.rel normal_fact.args] in IHhd.
+        split.
+        - constructor; [ | assumption ].
+          unfold clause.interp, reify_nf.
+          cbn [normal_fact.rel normal_fact.args clause.rel clause.args tl].
+          destruct hcrel as [ g1 | a1 ]; cbn [lower_rel reify_rel'];
+            split; solve [ reflexivity | assumption ].
+        - constructor; [ | assumption ].
+          unfold reify_nf.
+          cbn [normal_fact.rel normal_fact.args tl].
+          destruct hcrel as [ g1 | a1 ]; cbn [lower_rel reify_rel'] in *.
+          + apply pftree.leaf.
+            cbn [glob_at normal_fact.rel normal_fact.args]. exact Hallhd.
+          + rewrite Emod in IHhd. exact IHhd. }
+      destruct Hboth as [Hclauses Hderivs].
+      eapply pftree.step with (l := map fact.normal (map reify_nf fs0)).
+      - apply program.rule_step. rewrite Exists_exists.
+        exists (rule.impl [ {| clause.rel := aux_rel a; clause.args := cargs |} ] hyps0).
+        split; [ exact Hin0 | ].
+        apply rule.interp_impl with (ctx := reify_context ctx').
+        + apply Exists_cons_hd. unfold clause.interp.
+          cbn [clause.rel clause.args normal_fact.rel normal_fact.args mk_fact].
+          split; [ reflexivity | assumption ].
+        + assumption.
+      - assumption.
+    Qed.
   End WithIRContext.
 End WithContext'.

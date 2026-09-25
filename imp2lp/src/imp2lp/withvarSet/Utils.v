@@ -60,3 +60,10 @@ Lemma In_apply_with_idx : forall A B (f : nat -> A -> list B) l x,
     In x (apply_with_idx f l) ->
     exists i a, nth_error l i = Some a /\ In x (f i a).
 Proof. intros. apply In_apply_with_idx' in H. exact H. Qed.
+
+Lemma Forall2_map_l_inv : forall A B C (f : A -> B) (R : B -> C -> Prop) l l',
+    Forall2 R (map f l) l' ->
+    Forall2 (fun x y => R (f x) y) l l'.
+Proof.
+  induction l; cbn; intros l' H; inversion H; subst; constructor; auto.
+Qed.
