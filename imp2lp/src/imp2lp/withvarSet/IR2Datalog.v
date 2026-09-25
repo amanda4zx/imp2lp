@@ -23,6 +23,11 @@ Variant var' : Type :=
   | dvar' (v : dvar)
   | time_var.
 
+Definition dvar_eq_dec : forall x y : dvar, {x = y} + {x <> y}.
+Proof.
+  decide equality; auto using String.string_dec, PeanoNat.Nat.eq_dec.
+Defined.
+
 (* The IR's types, named before the target instances shadow the abbreviations *)
 Definition ir_expr := @expr.expr dvar fn.
 Definition ir_clause := @clause.clause Intermediate.rel dvar fn.
@@ -199,8 +204,108 @@ Section WithContext'.
     init_module_wf var_ar pr.(dprog_init) /\
       (forall b blk, nth_error pr.(dprog_blks) b = Some blk -> dblock_wf var_ar (aux b) blk).
 
+  (* ===== Structure of the generated rules ===== *)
+
+  Definition is_impl (rl : rule) : Prop :=
+    match rl with
+    | rule.impl _ _ => True
+    | _ => False
+    end.
+
+  Lemma lower_rule_impl : forall b x rl, is_impl (lower_rule b x rl).
+  Proof. intros b x [ | ]; cbn; exact I. Qed.
+
+  Lemma lower_dblock_impl : forall var_ar b blk,
+      Forall is_impl (lower_dblock var_ar b blk).
+  Proof.
+    intros var_ar b [asgns fl]. unfold lower_dblock. cbn [dblock_asgns dblock_fl].
+    apply Forall_app. split.
+    - unfold lower_asgns. apply Forall_apply_with_idx.
+      intros i m Hnth. destruct (nth_error var_ar i); [ | constructor ].
+      constructor; [ exact I | ].
+      rewrite Forall_map, Forall_forall. intros rl _. apply lower_rule_impl.
+    - destruct fl; cbn [lower_flow]; repeat constructor.
+      apply Forall_app. split.
+      + rewrite Forall_map, Forall_forall. intros rl _. apply lower_rule_impl.
+      + repeat constructor.
+  Qed.
+
+  Lemma lower_dprog_impl : forall var_ar pr rl,
+      In rl (lower_dprog var_ar pr) -> is_impl rl.
+  Proof.
+    unfold lower_dprog. intros var_ar pr rl Hin.
+    rewrite in_app_iff in Hin. destruct Hin as [Hin | Hin].
+    - rewrite in_map_iff in Hin. destruct Hin as [rl0 [<- _]].
+      unfold lower_init_rule.
+      destruct rl0 as [concls hyps | ]; cbn; [ | exact I ].
+      destruct concls as [ | c [ | ] ]; cbn; try exact I.
+      destruct hyps; cbn; exact I.
+    - unfold lower_dblocks in Hin.
+      eapply (proj1 (Forall_forall _ _)); [ | exact Hin ].
+      apply Forall_apply_with_idx. intros i blk _. apply lower_dblock_impl.
+  Qed.
+
   Section WithIRContext.
     Context {context : map.map dvar dvalue} {context_ok : map.ok context}.
+
+    (* ===== Relating the two variable contexts =====
+
+       A target context assigns [time_var] and the image of the IR's variables;
+       dropping the timestamp gives an IR context. *)
+
+    Definition reify_context (ctx' : context') : context :=
+      map.fold (fun ctx x v =>
+                  match x with
+                  | dvar' y => map.put ctx y v
+                  | time_var => ctx
+                  end) map.empty ctx'.
+
+    Lemma reify_context_get : forall ctx' y v,
+        map.get ctx' (dvar' y) = Some v ->
+        map.get (reify_context ctx') y = Some v.
+    Proof.
+      intros ctx' y v. unfold reify_context.
+      apply map.fold_spec.
+      - rewrite map.get_empty. discriminate.
+      - intros k w m acc Hnone IH Hget.
+        destruct k as [y0 | ].
+        + destruct (dvar_eq_dec y0 y) as [-> | Hne].
+          * rewrite map.get_put_same in Hget. injection Hget as <-.
+            apply map.get_put_same.
+          * rewrite map.get_put_diff in Hget by congruence.
+            rewrite map.get_put_diff by congruence. auto.
+        + rewrite map.get_put_diff in Hget by discriminate. auto.
+    Qed.
+
+    Lemma reify_context_interp_exprs_aux : forall ctx' es,
+        Forall (fun e => forall w, expr.interp ctx' (lower_dexpr e) w ->
+                              expr.interp (reify_context ctx') e w) es ->
+        forall vs,
+          Forall2 (expr.interp ctx') (map lower_dexpr es) vs ->
+          Forall2 (expr.interp (reify_context ctx')) es vs.
+    Proof.
+      induction 1; cbn; intros vs H2; inversion H2; subst; constructor; auto.
+    Qed.
+
+    Lemma reify_context_interp_expr : forall ctx' e w,
+        expr.interp ctx' (lower_dexpr e) w ->
+        expr.interp (reify_context ctx') e w.
+    Proof.
+      intros ctx' e. induction e using expr.expr_ind; intros w Hi.
+      - cbn in Hi. inversion Hi; subst.
+        constructor. apply reify_context_get. assumption.
+      - cbn in Hi. inversion Hi; subst.
+        econstructor; [ | eassumption ].
+        apply reify_context_interp_exprs_aux; assumption.
+    Qed.
+
+    Lemma reify_context_interp_exprs : forall ctx' es vs,
+        Forall2 (expr.interp ctx') (map lower_dexpr es) vs ->
+        Forall2 (expr.interp (reify_context ctx')) es vs.
+    Proof.
+      induction es; cbn; intros vs H; inversion H; subst; constructor; auto.
+      apply reify_context_interp_expr. assumption.
+    Qed.
 
 
     (* ===== Correctness criteria =====

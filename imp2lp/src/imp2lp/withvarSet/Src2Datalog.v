@@ -31,7 +31,85 @@ Section WithMap.
       well_typed_cfg g ->
       exists aux,
         dprog_wf (arities_of g.(sig_blks).(sig)) aux (lower_cfg g.(sig_blks).(sig) g).
-  Admitted.
+  Proof.
+    intros g Hwt.
+    pose proof Hwt as Hwt'. unfold well_typed_cfg in Hwt'.
+    destruct Hwt' as (Hsig & Hblks & Hstr & Hptr).
+    exists (fun b x a =>
+         match nth_error g.(sig_blks).(blks) b with
+         | Some (Blk asgns fl) =>
+             match x with
+             | Some i =>
+                 match nth_error asgns i with
+                 | Some e => aux_arity g.(sig_blks).(sig) map.empty 0 e a
+                 | None => 0
+                 end
+             | None =>
+                 match fl with
+                 | FIf q _ _ => aux_arity g.(sig_blks).(sig) map.empty 0 q a
+                 | _ => 0
+                 end
+             end
+         | None => 0
+         end).
+    split.
+    - (* the init module *)
+      unfold init_module_wf. split; [ | reflexivity ].
+      cbn [lower_cfg mk_dprog dprog_init mk_module program.rules].
+      apply Forall_cons.
+      { destruct (ptr (str_ptr g)); cbn [lower_init_ptr mk_rule mk_clause]; reflexivity. }
+      unfold lower_init_str. apply Forall_apply_with_idx.
+      intros i v Hnth.
+      rewrite Forall_map.
+      edestruct Forall2_nth_error_l as [t [Hsigt Hvt]]; [ exact Hstr | exact Hnth | ].
+      assert (Hwf : type_wf t).
+      { unfold sig_wf in Hsig. rewrite Forall_forall in Hsig.
+        apply Hsig. eapply nth_error_In. exact Hsigt. }
+      pose proof (lower_value_reified_length _ _ Hwf Hvt) as Hlen.
+      eapply Forall_impl; [ | exact Hlen ].
+      intros vs' Hvs'. cbn [mk_rule mk_clause clause.rel clause.args].
+      cbn [glob_arity]. rewrite Hvs'.
+      unfold arities_of. erewrite nth_error_nth; [ reflexivity | ].
+      rewrite nth_error_map, Hsigt. reflexivity.
+    - (* the blocks *)
+      intros b blk Hnth.
+      cbn [lower_cfg mk_dprog dprog_blks] in Hnth.
+      rewrite nth_error_map in Hnth.
+      destruct (nth_error (blks (sig_blks g)) b) as [blk0 | ] eqn:Eblk;
+        cbn in Hnth; [ | discriminate ].
+      injection Hnth as <-.
+      destruct blk0 as [asgns fl].
+      rewrite Forall_forall in Hblks.
+      specialize (Hblks _ (nth_error_In _ _ Eblk)).
+      unfold well_typed_block in Hblks. destruct Hblks as [Hasgns Hflow].
+      unfold well_typed_asgns in Hasgns.
+      unfold dblock_wf. cbn [lower_block mk_dblock dblock_asgns dblock_fl].
+      split; [ | split ].
+      + rewrite length_map. unfold arities_of. rewrite length_map.
+        eapply Forall2_length. eassumption.
+      + intros x m n Hm Hn.
+        rewrite nth_error_map in Hm.
+        destruct (nth_error asgns x) as [e | ] eqn:Ex; cbn in Hm; [ | discriminate ].
+        injection Hm as <-.
+        edestruct Forall2_nth_error_l as [t [Hsigx Htyx]]; [ exact Hasgns | exact Ex | ].
+        assert (Hn' : n = List.length (args_of_type t)).
+        { unfold arities_of in Hn. rewrite nth_error_map, Hsigx in Hn.
+          cbn in Hn. injection Hn as <-. reflexivity. }
+        cbn beta.
+        split.
+        * unfold module_wf. split; [ | reflexivity ].
+          cbn [lower_expr mk_module program.rules].
+          eapply lower_expr'_shape; [ exact Htyx | apply surjective_pairing ].
+        * rewrite (aux_arity_out _ _ _ _ _ Htyx). auto.
+      + destruct fl; cbn [lower_flow dblock_fl mk_dblock]; [ exact I | | exact I ].
+        inversion Hflow; subst.
+        cbn beta.
+        split.
+        * unfold module_wf. split; [ | reflexivity ].
+          cbn [lower_expr mk_module program.rules].
+          eapply lower_expr'_shape; [ eassumption | apply surjective_pairing ].
+        * erewrite aux_arity_out by eassumption. reflexivity.
+  Qed.
 
   (* ===== End-to-end criteria =====
 

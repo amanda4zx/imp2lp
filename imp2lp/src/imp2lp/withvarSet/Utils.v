@@ -1,4 +1,4 @@
-From Stdlib Require Import List.
+From Stdlib Require Import List Arith.PeanoNat.
 
 Import ListNotations.
 
@@ -13,3 +13,33 @@ Fixpoint apply_with_idx' {A B} (f : nat -> A -> list B) (x : nat) (l : list A) :
   end.
 
 Definition apply_with_idx {A B} (f : nat -> A -> list B) := apply_with_idx' f 0.
+
+Lemma Forall_apply_with_idx' : forall A B (f : nat -> A -> list B) (P : B -> Prop) l n,
+    (forall i a, nth_error l i = Some a -> Forall P (f (n + i) a)) ->
+    Forall P (apply_with_idx' f n l).
+Proof.
+  induction l; cbn; intros n H; [ constructor | ].
+  apply Forall_app. split.
+  - specialize (H 0 a eq_refl). rewrite PeanoNat.Nat.add_0_r in H. assumption.
+  - apply IHl. intros i a' Hnth.
+    specialize (H (S i) a' Hnth).
+    rewrite PeanoNat.Nat.add_succ_comm. assumption.
+Qed.
+
+Lemma Forall_apply_with_idx : forall A B (f : nat -> A -> list B) (P : B -> Prop) l,
+    (forall i a, nth_error l i = Some a -> Forall P (f i a)) ->
+    Forall P (apply_with_idx f l).
+Proof.
+  intros. apply Forall_apply_with_idx'. cbn. assumption.
+Qed.
+
+Lemma Forall2_nth_error_l : forall A B (P : A -> B -> Prop) l1 l2 i a,
+    Forall2 P l1 l2 ->
+    nth_error l1 i = Some a ->
+    exists b, nth_error l2 i = Some b /\ P a b.
+Proof.
+  intros A B P l1 l2 i a H. revert i.
+  induction H; intros i Hnth; destruct i; cbn in *; try discriminate.
+  - injection Hnth as ->. eauto.
+  - auto.
+Qed.
