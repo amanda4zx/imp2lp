@@ -2468,6 +2468,568 @@ Section WithMap.
           intros nf0 H0. apply pftree.leaf. exact H0.
   Qed.
 
+  (* ===== Which relations a rule may mention ===== *)
+
+  Definition clause_in_range (n1 n2 : nat) (c : clause) : Prop :=
+    match c.(clause.rel) with
+    | aux_rel a => n1 <= a /\ a < n2
+    | glob_rel _ => True
+    end.
+
+  Definition hyps_in_range (n1 n2 : nat) (rl : rule) : Prop :=
+    match rl with
+    | rule.impl _ hyps => Forall (clause_in_range n1 n2) hyps
+    | _ => False
+    end.
+
+  Definition concl_is_aux (rl : rule) : Prop :=
+    match rl with
+    | rule.impl [ c ] _ =>
+        match c.(clause.rel) with
+        | aux_rel _ => True
+        | glob_rel _ => False
+        end
+    | _ => False
+    end.
+
+  Lemma concl_in_range_is_aux : forall n1 n2 rl,
+      concl_in_range n1 n2 rl -> concl_is_aux rl.
+  Proof.
+    intros n1 n2 rl H. unfold concl_in_range, concl_is_aux in *.
+    destruct rl as [concls hyps | ]; [ | contradiction ].
+    destruct concls as [ | c [ | ] ]; try contradiction.
+    destruct (clause.rel c); [ contradiction | exact I ].
+  Qed.
+
+  Lemma hyps_in_range_weaken : forall n1 n2 n1' n2' rls,
+      Forall (hyps_in_range n1' n2') rls ->
+      n1 <= n1' -> n2' <= n2 ->
+      Forall (hyps_in_range n1 n2) rls.
+  Proof.
+    intros n1 n2 n1' n2' rls H H1 H2.
+    eapply Forall_impl; [ | exact H ].
+    intros rl Hrl. unfold hyps_in_range in *.
+    destruct rl as [concls hyps | ]; [ | contradiction ].
+    eapply Forall_impl; [ | exact Hrl ].
+    intros c Hc. unfold clause_in_range in *.
+    destruct (clause.rel c); [ exact I | ]. intuition lia.
+  Qed.
+
+  Lemma lower_aexpr_hyps_range : forall a n1 n2,
+      Forall (clause_in_range n1 n2) (snd (lower_aexpr a)).
+  Proof.
+    induction a; intros n1 n2; cbn [lower_aexpr snd];
+      try (apply Forall_nil; fail).
+    - (* ALoc *) apply Forall_cons; [ exact I | apply Forall_nil ].
+    - (* ANot *) rewrite (surjective_pairing (lower_aexpr a)). apply IHa.
+    - (* AAnd *)
+      rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; [ apply IHa1 | apply IHa2 ].
+    - (* APlus *)
+      rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; [ apply IHa1 | apply IHa2 ].
+    - (* AStringConcat *)
+      rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; [ apply IHa1 | apply IHa2 ].
+    - (* AStringLength *) rewrite (surjective_pairing (lower_aexpr a)). apply IHa.
+  Qed.
+
+  Lemma lower_pexpr_hyps_range : forall g_sig Genv p n1 n2,
+      Forall (clause_in_range n1 n2) (snd (lower_pexpr g_sig Genv p)).
+  Proof.
+    intros g_sig Genv p n1 n2. destruct p as [a1 a2 | a1 a2];
+      cbn [lower_pexpr snd];
+      rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd];
+      rewrite Forall_app; split; apply lower_aexpr_hyps_range.
+  Qed.
+
+  Lemma lower_rexpr_hyps_range : forall r n1 n2,
+      Forall (clause_in_range n1 n2) (snd (lower_rexpr r)).
+  Proof.
+    intros r n1 n2. rewrite lower_rexpr_concat.
+    destruct r as [l]. induction (record_sort l) as [ | [attr a] l0 IH ];
+      cbn [flat_map]; [ apply Forall_nil | ].
+    rewrite Forall_app. split; [ apply lower_aexpr_hyps_range | exact IH ].
+  Qed.
+
+  Lemma pexpr_clauses_range : forall g_sig Genv ps n1 n2 t_out,
+      n1 <= t_out -> t_out < n2 ->
+      Forall (clause_in_range n1 n2)
+        (flat_map (fun '(p', hyps) => [mk_clause (aux_rel t_out) [p']] ++ hyps)
+           (map (lower_pexpr g_sig Genv) ps)).
+  Proof.
+    intros g_sig Genv ps n1 n2 t_out H1 H2.
+    induction ps as [ | p ps IH ]; cbn [map flat_map]; [ apply Forall_nil | ].
+    rewrite (surjective_pairing (lower_pexpr g_sig Genv p)). cbn [app].
+    apply Forall_cons; [ cbn; lia | ].
+    rewrite Forall_app. split; [ apply lower_pexpr_hyps_range | exact IH ].
+  Qed.
+
+  Lemma lower_expr'_hyps_namespace : forall g_sig e Genv n1 rls n2,
+      lower_expr' g_sig Genv n1 e = (rls, n2) ->
+      Forall (hyps_in_range n1 n2) rls.
+  Proof.
+    intros g_sig e; revert g_sig.
+    induction e; cbn; intros g_sig Genv n1 rls n2 H;
+      repeat (destruct_match_hyp; []); invert_pair.
+    - (* EAtom *)
+      apply Forall_cons; [ | apply Forall_nil ].
+      cbn [hyps_in_range mk_rule].
+      lazymatch goal with E : lower_aexpr a = _ |- _ =>
+        pose proof (lower_aexpr_hyps_range a n1 (S n1)) as Hr; rewrite E in Hr end.
+      exact Hr.
+    - (* ELoc *)
+      apply Forall_cons; [ | apply Forall_nil ].
+      cbn [hyps_in_range mk_rule]. apply Forall_cons; [ exact I | apply Forall_nil ].
+    - (* EEmptySet *) apply Forall_nil.
+    - (* ESetInsert *)
+      lazymatch goal with E: lower_expr' _ _ (S n1) _ = _ |- _ =>
+        pose proof (lower_expr'_in_lt_out _ _ _ _ _ _ E) as Hlt;
+        apply IHe in E end.
+      apply Forall_cons.
+      { cbn [hyps_in_range mk_rule].
+        lazymatch goal with E : lower_rexpr r = _ |- _ =>
+          pose proof (lower_rexpr_hyps_range r n1 n2) as Hr; rewrite E in Hr end.
+        exact Hr. }
+      apply Forall_cons.
+      { cbn [hyps_in_range mk_rule].
+        apply Forall_cons; [ cbn; lia | apply Forall_nil ]. }
+      eapply hyps_in_range_weaken; [ eassumption | lia | lia ].
+    - (* EFilter *)
+      lazymatch goal with E: lower_expr' _ _ (S (S n1)) _ = _ |- _ =>
+        pose proof (lower_expr'_in_lt_out _ _ _ _ _ _ E) as Hlt;
+        apply IHe in E end.
+      apply Forall_cons.
+      { cbn [hyps_in_range mk_rule].
+        apply Forall_cons; [ cbn; lia | apply pexpr_clauses_range; lia ]. }
+      apply Forall_cons; [ cbn [hyps_in_range mk_rule]; apply Forall_nil | ].
+      eapply hyps_in_range_weaken; [ eassumption | lia | lia ].
+    - (* EJoin *)
+      lazymatch goal with E: lower_expr' _ _ (S (S n1)) _ = _ |- _ =>
+        pose proof (lower_expr'_in_lt_out _ _ _ _ _ _ E) as Hlt1;
+        apply IHe1 in E end.
+      lazymatch goal with E: lower_expr' _ _ (S ?m) _ = _ |- _ =>
+        pose proof (lower_expr'_in_lt_out _ _ _ _ _ _ E) as Hlt2;
+        apply IHe2 in E end.
+      apply Forall_cons.
+      { cbn [hyps_in_range mk_rule].
+        apply Forall_cons; [ cbn; lia | ].
+        apply Forall_cons; [ cbn; lia | apply pexpr_clauses_range; lia ]. }
+      apply Forall_cons; [ cbn [hyps_in_range mk_rule]; apply Forall_nil | ].
+      rewrite Forall_app. split;
+        eapply hyps_in_range_weaken; [ eassumption | lia | lia | eassumption | lia | lia ].
+    - (* EProj *)
+      lazymatch goal with E: lower_expr' _ _ (S n1) _ = _ |- _ =>
+        pose proof (lower_expr'_in_lt_out _ _ _ _ _ _ E) as Hlt;
+        apply IHe in E end.
+      apply Forall_cons.
+      { cbn [hyps_in_range mk_rule].
+        apply Forall_cons; [ cbn; lia | ].
+        lazymatch goal with E : lower_rexpr r = _ |- _ =>
+          pose proof (lower_rexpr_hyps_range r n1 n2) as Hr; rewrite E in Hr end.
+        exact Hr. }
+      eapply hyps_in_range_weaken; [ eassumption | lia | lia ].
+  Qed.
+
+  (* ===== Restricting a derivation to a sub-module ===== *)
+
+  Lemma glob_aux_disj_ir : forall g a,
+      @eq Intermediate.rel (glob_rel g) (aux_rel a) -> False.
+  Proof. intros g a H. discriminate H. Qed.
+
+  Definition restricted (rls_sub : list rule) (db : fact -> Prop) (n1 n2 : nat)
+    (nf : normal_fact) : Prop :=
+    (forall g, nf.(normal_fact.rel) = glob_rel g -> db (fact.normal nf)) /\
+      (forall a, nf.(normal_fact.rel) = aux_rel a -> n1 <= a -> a < n2 ->
+            program.interp (mk_module rls_sub) db (fact.normal nf)).
+
+  Lemma restrict_hyp_facts :
+    forall (ctx : context) (rls_sub : list rule) db n1 n2 hyps0 fs,
+      Forall2 (clause.interp ctx) hyps0 fs ->
+      Forall (clause_in_range n1 n2) hyps0 ->
+      Forall (restricted rls_sub db n1 n2) fs ->
+      Forall (fun nf0 => program.interp (mk_module rls_sub) db (fact.normal nf0)) fs.
+  Proof.
+    intros ctx rls_sub db n1 n2 hyps0 fs H.
+    induction H as [ | c nf hyps0' fs' Hc Hall IH ]; intros Hr HR;
+      [ apply Forall_nil | ].
+    apply Forall_cons.
+    - pose proof (Forall_inv Hr) as Hcr.
+      pose proof (Forall_inv HR) as [Hglob Haux].
+      unfold clause_in_range in Hcr.
+      destruct Hc as [Hrel _].
+      destruct c as [crel cargs]. cbn [clause.rel] in Hcr, Hrel.
+      destruct crel as [ g0 | a0 ].
+      + apply pftree.leaf. eapply Hglob. symmetry. exact Hrel.
+      + eapply Haux; [ symmetry; exact Hrel | apply Hcr | apply Hcr ].
+    - apply IH; [ exact (Forall_inv_tail Hr) | exact (Forall_inv_tail HR) ].
+  Qed.
+
+  Lemma interp_restrict : forall (rls rls_sub : list rule) db n1 n2,
+      Forall concl_is_aux rls ->
+      (forall rl, In rl rls -> concl_in_range n1 n2 rl -> In rl rls_sub) ->
+      Forall (hyps_in_range n1 n2) rls_sub ->
+      forall f, program.interp (mk_module rls) db f ->
+        match f with
+        | fact.normal nf => restricted rls_sub db n1 n2 nf
+        | fact.meta _ => True
+        end.
+  Proof.
+    intros rls rls_sub db n1 n2 Haux Hsub Hhyps f Hd.
+    induction Hd as [ f0 Hq | f0 l Hstep Hall IH ].
+    - (* a fact of the database *)
+      destruct f0 as [nf0 | mf0]; [ | exact I ].
+      split.
+      + intros g Hg. exact Hq.
+      + intros a Ha H1 H2. apply pftree.leaf. exact Hq.
+    - (* a rule fired *)
+      inversion Hstep as [nf hyps Hex Heqf | mf hyps Hex Heqf]; subst; [ | exact I ].
+      cbn [mk_module program.rules] in Hex. rewrite Exists_exists in Hex.
+      destruct Hex as [rl [Hin Hi]].
+      pose proof Haux as Haux'. rewrite Forall_forall in Haux'.
+      pose proof (Haux' _ Hin) as Hauxrl. unfold concl_is_aux in Hauxrl.
+      destruct rl as [concls hyps0 | ]; [ | contradiction ].
+      destruct concls as [ | c [ | ] ]; try contradiction.
+      destruct (clause.rel c) as [ g0 | a0 ] eqn:Ec; [ contradiction | ].
+      inversion Hi as [concls' hyps' ctx nf' fs Hconcl Hhyps2 Heq1 Heq2 | ]; subst.
+      inversion Hconcl as [? ? Hc | ? ? Hc]; subst;
+        [ | lazymatch goal with He : Exists _ [] |- _ => inversion He end ].
+      pose proof Hc as Hc'. destruct Hc' as [Hrel Hargs].
+      assert (Hnfrel : normal_fact.rel nf = aux_rel a0)
+        by (etransitivity; [ symmetry; exact Hrel | exact Ec ]).
+      split.
+      + intros g Hg. exfalso. eapply glob_aux_disj_ir.
+        etransitivity; [ symmetry; exact Hg | exact Hnfrel ].
+      + intros a Ha H1 H2.
+        assert (a = a0) by (apply aux_rel_inj; etransitivity;
+                            [ symmetry; exact Ha | exact Hnfrel ]).
+        subst a.
+        assert (Hinsub : In (rule.impl [ c ] hyps0) rls_sub).
+        { apply Hsub; [ assumption | ].
+          unfold concl_in_range. rewrite Ec. split; assumption. }
+        pose proof Hhyps as Hhyps'. rewrite Forall_forall in Hhyps'.
+        pose proof (Hhyps' _ Hinsub) as Hrange. cbn [hyps_in_range] in Hrange.
+        eapply pftree.step with (l := map fact.normal fs).
+        * apply program.rule_step. cbn [mk_module program.rules].
+          rewrite Exists_exists. exists (rule.impl [ c ] hyps0).
+          split; [ assumption | ].
+          apply rule.interp_impl with (ctx := ctx);
+            [ apply Exists_cons_hd; exact Hc | exact Hhyps2 ].
+        * rewrite Forall_map.
+          eapply restrict_hyp_facts; [ exact Hhyps2 | exact Hrange | ].
+          rewrite Forall_map in IH. exact IH.
+  Qed.
+
+  (* ===== Inverting a module derivation ===== *)
+
+  Definition clause_is_glob (c : clause) : Prop :=
+    match c.(clause.rel) with
+    | glob_rel _ => True
+    | aux_rel _ => False
+    end.
+
+  Lemma clause_is_glob_in_range : forall n1 n2 c,
+      clause_is_glob c -> clause_in_range n1 n2 c.
+  Proof.
+    intros n1 n2 c H. unfold clause_is_glob, clause_in_range in *.
+    destruct (clause.rel c); [ exact I | contradiction ].
+  Qed.
+
+  Lemma lower_aexpr_hyps_glob : forall a,
+      Forall clause_is_glob (snd (lower_aexpr a)).
+  Proof.
+    induction a; cbn [lower_aexpr snd]; try (apply Forall_nil; fail).
+    - apply Forall_cons; [ exact I | apply Forall_nil ].
+    - rewrite (surjective_pairing (lower_aexpr a)). apply IHa.
+    - rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
+    - rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
+    - rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
+    - rewrite (surjective_pairing (lower_aexpr a)). apply IHa.
+  Qed.
+
+  Lemma lower_pexpr_hyps_glob : forall g_sig Genv p,
+      Forall clause_is_glob (snd (lower_pexpr g_sig Genv p)).
+  Proof.
+    intros g_sig Genv p. destruct p as [a1 a2 | a1 a2];
+      cbn [lower_pexpr snd];
+      rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd];
+      rewrite Forall_app; split; apply lower_aexpr_hyps_glob.
+  Qed.
+
+  Lemma lower_rexpr_hyps_glob : forall r,
+      Forall clause_is_glob (snd (lower_rexpr r)).
+  Proof.
+    intros r. rewrite lower_rexpr_concat.
+    destruct r as [l]. induction (record_sort l) as [ | [attr a] l0 IH ];
+      cbn [flat_map]; [ apply Forall_nil | ].
+    rewrite Forall_app. split; [ apply lower_aexpr_hyps_glob | exact IH ].
+  Qed.
+
+  Definition db_only_glob (db : fact -> Prop) : Prop :=
+    forall nf, db (fact.normal nf) -> exists g, nf.(normal_fact.rel) = glob_rel g.
+
+  Lemma glob_fact_in_db : forall (rls : list rule) db nf g,
+      Forall concl_is_aux rls ->
+      nf.(normal_fact.rel) = glob_rel g ->
+      program.interp (mk_module rls) db (fact.normal nf) ->
+      db (fact.normal nf).
+  Proof.
+    intros rls db nf g Haux Hrel Hd.
+    apply pftree.invert in Hd. destruct Hd as [ Hq | [l [Hstep Hall]] ];
+      [ exact Hq | ].
+    exfalso.
+    inversion Hstep as [nf0 hyps Hex Heqf | mf hyps Hex Heqf]; subst.
+    cbn [mk_module program.rules] in Hex. rewrite Exists_exists in Hex.
+    destruct Hex as [rl [Hin Hi]].
+    rewrite Forall_forall in Haux. pose proof (Haux _ Hin) as Hauxrl.
+    unfold concl_is_aux in Hauxrl.
+    destruct rl as [concls hyps0 | ]; [ | contradiction ].
+    destruct concls as [ | c [ | ] ]; try contradiction.
+    destruct c as [crel cargs]. cbn [clause.rel] in Hauxrl.
+    destruct crel as [ g0 | a0 ]; [ contradiction | ].
+    inversion Hi as [concls' hyps' ctx nf' fs Hconcl Hhyps2 Heq1 Heq2 | ]; subst.
+    inversion Hconcl as [? ? Hc | ? ? Hc]; subst;
+      [ | lazymatch goal with He : Exists _ [] |- _ => inversion He end ].
+    destruct Hc as [Hrel2 _]. cbn [clause.rel] in Hrel2.
+    eapply glob_aux_disj_ir.
+    etransitivity; [ symmetry; exact Hrel | symmetry; exact Hrel2 ].
+  Qed.
+
+  Lemma glob_clauses_hold : forall (rls : list rule) db ctx hyps fs,
+      Forall concl_is_aux rls ->
+      Forall clause_is_glob hyps ->
+      Forall2 (clause.interp ctx) hyps fs ->
+      Forall (fun nf => program.interp (mk_module rls) db (fact.normal nf)) fs ->
+      clauses_hold ctx db hyps.
+  Proof.
+    intros rls db ctx hyps fs Haux Hglob Hf2.
+    unfold clauses_hold. induction Hf2 as [ | c nf hyps' fs' Hc Hall IH ];
+      intros Hfs; [ apply Forall_nil | ].
+    apply Forall_cons.
+    - exists nf. split; [ | exact Hc ].
+      pose proof (Forall_inv Hglob) as Hc0.
+      pose proof (Forall_inv Hfs) as Hnf.
+      destruct Hc as [Hrel _].
+      destruct c as [crel cargs]. cbn [clause.rel] in Hc0, Hrel.
+      destruct crel as [ g0 | a0 ]; [ | contradiction ].
+      eapply glob_fact_in_db; [ exact Haux | symmetry; exact Hrel | exact Hnf ].
+    - apply IH; [ exact (Forall_inv_tail Hglob) | exact (Forall_inv_tail Hfs) ].
+  Qed.
+
+  Lemma derives_aux_inv : forall (rls : list rule) db out vs,
+      Forall concl_is_aux rls ->
+      db_only_glob db ->
+      program.interp (mk_module rls) db (mk_fact (aux_rel out) vs) ->
+      exists c hyps ctx fs,
+        In (mk_rule c hyps) rls /\
+          c.(clause.rel) = aux_rel out /\
+          Forall2 (expr.interp ctx) c.(clause.args) vs /\
+          Forall2 (clause.interp ctx) hyps fs /\
+          Forall (fun nf => program.interp (mk_module rls) db (fact.normal nf)) fs.
+  Proof.
+    intros rls db out vs Haux Hglob Hd.
+    apply pftree.invert in Hd. destruct Hd as [ Hq | [l [Hstep Hall]] ].
+    - exfalso. apply Hglob in Hq. destruct Hq as [g Hg].
+      cbn [normal_fact.rel] in Hg. eapply glob_aux_disj_ir. symmetry. exact Hg.
+    - inversion Hstep as [nf hyps Hex Heqf | mf hyps Hex Heqf]; subst.
+      cbn [mk_module program.rules] in Hex. rewrite Exists_exists in Hex.
+      destruct Hex as [rl [Hin Hi]].
+      pose proof Haux as Haux'. rewrite Forall_forall in Haux'.
+      pose proof (Haux' _ Hin) as Hauxrl. unfold concl_is_aux in Hauxrl.
+      destruct rl as [concls hyps0 | ]; [ | contradiction ].
+      destruct concls as [ | c [ | ] ]; try contradiction.
+      inversion Hi as [concls' hyps' ctx nf' fs Hconcl Hhyps2 Heq1 Heq2 | ]; subst.
+      inversion Hconcl as [? ? Hc | ? ? Hc]; subst;
+        [ | lazymatch goal with He : Exists _ [] |- _ => inversion He end ].
+      destruct Hc as [Hrel Hargs].
+      cbn [mk_fact normal_fact.rel normal_fact.args] in Hrel, Hargs.
+      exists c, hyps0, ctx, fs.
+      split; [ exact Hin | ]. split; [ exact Hrel | ]. split; [ exact Hargs | ].
+      split; [ exact Hhyps2 | ].
+      rewrite Forall_map in Hall. exact Hall.
+  Qed.
+
+  Lemma sub_rule_concl_range : forall g_sig e Genv n1 rls n2 c hyps a,
+      lower_expr' g_sig Genv n1 e = (rls, n2) ->
+      In (mk_rule c hyps) rls ->
+      c.(clause.rel) = aux_rel a ->
+      n1 <= a /\ a < n2.
+  Proof.
+    intros g_sig e Genv n1 rls n2 c hyps a Hlow Hin Hrel.
+    pose proof (lower_expr'_concl_namespace _ _ _ _ _ _ Hlow) as Hns.
+    rewrite Forall_forall in Hns. pose proof (Hns _ Hin) as Hr.
+    unfold concl_in_range, mk_rule in Hr.
+    destruct c as [crel cargs]. cbn [clause.rel] in Hrel, Hr.
+    subst crel. exact Hr.
+  Qed.
+
+  (* ===== Set insertion ===== *)
+
+  Lemma set_insert_in : forall l v, In v (set_insert v l).
+  Proof.
+    induction l as [ | v' l IH ]; cbn; intros v; [ auto | ].
+    destruct (value_ltb v v'); [ left; reflexivity | ].
+    destruct (value_eqb v v') eqn:E.
+    - apply value_eqb_eq in E. subst v'. left. reflexivity.
+    - right. apply IH.
+  Qed.
+
+  Lemma set_insert_keeps : forall l v w, In w l -> In w (set_insert v l).
+  Proof.
+    induction l as [ | v' l IH ]; cbn; intros v w H; [ contradiction | ].
+    destruct (value_ltb v v'); [ right; exact H | ].
+    destruct (value_eqb v v') eqn:E; [ exact H | ].
+    destruct H as [ -> | H ]; [ left; reflexivity | right; apply IH; exact H ].
+  Qed.
+
+  (* ===== Reading a row out of the context ===== *)
+
+  Lemma row_interp_get : forall (ctx : context) x r attr v,
+      access_record r attr = Success v ->
+      Forall2 (expr.interp ctx)
+        (map (fun a => expr.var (access_var x a)) (map fst r))
+        (map (fun p => atomic_dvalue (snd p)) r) ->
+      map.get ctx (access_var x attr) = Some (atomic_dvalue v).
+  Proof.
+    induction r as [ | [a v0] r IH ]; cbn [map fst snd access_record];
+      intros attr v Hacc Hf2; [ discriminate | ].
+    inversion Hf2 as [ | ? w ? ws Hw Hws ]; subst.
+    destruct (String.eqb attr a) eqn:E.
+    - apply String.eqb_eq in E. subst a. injection Hacc as <-.
+      inversion Hw; subst. assumption.
+    - eapply IH; eassumption.
+  Qed.
+
+  Lemma row_clause_models_env : forall (ctx : context) x r,
+      Forall2 (expr.interp ctx)
+        (map (fun a => expr.var (access_var x a)) (map fst r))
+        (map (fun p => atomic_dvalue (snd p)) r) ->
+      models_env ctx (map.put map.empty x (VRecord r)).
+  Proof.
+    intros ctx x r Hf2 y r0 attr v dv Hget Hacc Hlow.
+    apply lower_atomic_value_single_inv in Hlow. subst dv.
+    destruct (String.eqb y x) eqn:Ey.
+    - apply String.eqb_eq in Ey. subst y.
+      rewrite map.get_put_same in Hget. injection Hget as <-.
+      eapply row_interp_get; eassumption.
+    - rewrite map.get_put_diff in Hget
+        by (intros Heq; subst; rewrite String.eqb_refl in Ey; discriminate).
+      rewrite map.get_empty in Hget. discriminate.
+  Qed.
+
+  Lemma row_clauses_models_env2 : forall (ctx : context) x1 r1 x2 r2,
+      x1 <> x2 ->
+      Forall2 (expr.interp ctx)
+        (map (fun a => expr.var (access_var x1 a)) (map fst r1))
+        (map (fun p => atomic_dvalue (snd p)) r1) ->
+      Forall2 (expr.interp ctx)
+        (map (fun a => expr.var (access_var x2 a)) (map fst r2))
+        (map (fun p => atomic_dvalue (snd p)) r2) ->
+      models_env ctx (map.put (map.put map.empty x1 (VRecord r1)) x2 (VRecord r2)).
+  Proof.
+    intros ctx x1 r1 x2 r2 Hne Hf1 Hf2 y r0 attr v dv Hget Hacc Hlow.
+    apply lower_atomic_value_single_inv in Hlow. subst dv.
+    destruct (String.eqb y x2) eqn:E2.
+    - apply String.eqb_eq in E2. subst y.
+      rewrite map.get_put_same in Hget. injection Hget as <-.
+      eapply row_interp_get; eassumption.
+    - rewrite map.get_put_diff in Hget
+        by (intros Heq; subst; rewrite String.eqb_refl in E2; discriminate).
+      destruct (String.eqb y x1) eqn:E1.
+      + apply String.eqb_eq in E1. subst y.
+        rewrite map.get_put_same in Hget. injection Hget as <-.
+        eapply row_interp_get; eassumption.
+      + rewrite map.get_put_diff in Hget
+          by (intros Heq; subst; rewrite String.eqb_refl in E1; discriminate).
+        rewrite map.get_empty in Hget. discriminate.
+  Qed.
+
+  Lemma interp_blit_inv : forall (ctx : context) b w,
+      expr.interp ctx (expr.app (fnB (fn_BLit b)) []) w -> w = DVBool b.
+  Proof.
+    intros ctx b w H. apply interp_app_inv in H. destruct H as [ws [Hws Hfn]].
+    inversion Hws; subst. cbn in Hfn. injection Hfn as <-. reflexivity.
+  Qed.
+
+  Lemma true_rule_facts : forall (rls : list rule) db t_out nf,
+      Forall concl_is_aux rls ->
+      db_only_glob db ->
+      (forall c hyps, In (mk_rule c hyps) rls -> c.(clause.rel) = aux_rel t_out ->
+                 c.(clause.args) = [expr.app (fnB (fn_BLit true)) []]) ->
+      program.interp (mk_module rls) db (fact.normal nf) ->
+      nf.(normal_fact.rel) = aux_rel t_out ->
+      nf.(normal_fact.args) = [DVBool true].
+  Proof.
+    intros rls db t_out nf Haux Hdbg Htrue Hd Hrel.
+    destruct nf as [nfrel nfargs].
+    cbn [normal_fact.rel normal_fact.args] in Hrel |- *. subst nfrel.
+    apply derives_aux_inv in Hd; [ | exact Haux | exact Hdbg ].
+    destruct Hd as [c [hyps [ctx [fs [Hin [Hcrel [Hargs _]]]]]]].
+    pose proof (Htrue _ _ Hin Hcrel) as Hcargs.
+    rewrite Hcargs in Hargs.
+    apply Forall2_singleton_inv in Hargs. destruct Hargs as [w [-> Hw]].
+    apply interp_blit_inv in Hw. subst w. reflexivity.
+  Qed.
+
+  Lemma pexpr_hyps_sound :
+    forall g_sig Genv Genv' (ps : list pexpr) g_str env (ctx : context) db
+      (rls : list rule) t_out fs,
+      Forall (well_typed_pexpr g_sig Genv) ps ->
+      tenv_extends Genv' Genv ->
+      sig_wf g_sig -> tenv_wf Genv -> str_wf g_sig g_str -> venv_wf Genv env ->
+      db_reads_str db g_str -> models_env ctx env ->
+      Forall concl_is_aux rls ->
+      (forall nf, program.interp (mk_module rls) db (fact.normal nf) ->
+             nf.(normal_fact.rel) = aux_rel t_out ->
+             nf.(normal_fact.args) = [DVBool true]) ->
+      Forall2 (clause.interp ctx)
+        (flat_map (fun '(p', hyps) => [mk_clause (aux_rel t_out) [p']] ++ hyps)
+           (map (lower_pexpr g_sig Genv') ps)) fs ->
+      Forall (fun nf => program.interp (mk_module rls) db (fact.normal nf)) fs ->
+      forallb (fun p => interp_pexpr g_str env p) ps = true.
+  Proof.
+    intros g_sig Genv Genv' ps g_str env ctx db rls t_out fs Hps Hext Hsig Hgenv
+      Hstr Henv Hread Hme Haux Htrue.
+    revert fs. induction ps as [ | p ps IH ]; intros fs Hf2 Hfs;
+      cbn [forallb]; [ reflexivity | ].
+    cbn [map flat_map] in Hf2.
+    rewrite (surjective_pairing (lower_pexpr g_sig Genv' p)) in Hf2.
+    cbn [app] in Hf2.
+    inversion Hf2 as [ | ? nf0 ? fs0 Hc0 Hrest ]; subst.
+    pose proof (Forall_inv Hfs) as Hnf0.
+    pose proof (Forall_inv_tail Hfs) as Hfs0.
+    apply Forall2_app_inv_l in Hrest.
+    destruct Hrest as [fs1 [fs2 [Hf21 [Hf22 Heqfs]]]]. subst fs0.
+    rewrite Forall_app in Hfs0. destruct Hfs0 as [Hfs1 Hfs2].
+    (* the predicate's own value *)
+    destruct Hc0 as [Hrel0 Hargs0].
+    cbn [mk_clause clause.rel clause.args] in Hrel0, Hargs0.
+    apply Forall2_singleton_inv in Hargs0. destruct Hargs0 as [w [Hnfargs Hw]].
+    pose proof (Htrue _ Hnf0 ltac:(symmetry; exact Hrel0)) as Htrue0.
+    assert (Hweq : [w] = [DVBool true])
+      by (etransitivity; [ symmetry; exact Hnfargs | exact Htrue0 ]).
+    injection Hweq as Hweq'. subst w.
+    pose proof (Forall_inv Hps) as Hwp.
+    assert (Hch : clauses_hold ctx db (snd (lower_pexpr g_sig Genv' p))).
+    { eapply glob_clauses_hold;
+        [ exact Haux | apply lower_pexpr_hyps_glob | exact Hf21 | exact Hfs1 ]. }
+    pose proof (lower_pexpr_sound _ _ Genv' _ _ _ _ _ _ Hwp Hext Hsig Hgenv Hstr
+                  Henv Hread Hch Hme Hw) as Hpv.
+    injection Hpv as Hpv. rewrite <- Hpv. cbn [andb].
+    eapply IH; [ exact (Forall_inv_tail Hps) | exact Hf22 | exact Hfs2 ].
+  Qed.
+
   (* ===== Correctness criteria =====
 
      At step [ts], the facts derived by the compiled IR program are exactly the
