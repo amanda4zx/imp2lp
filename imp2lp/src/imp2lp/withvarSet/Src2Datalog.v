@@ -176,28 +176,7 @@ End WithMap.
 
    So each example transfers a positive and a negative fact across the compiler
    in the two directions the theorems provide, with the source semantics never
-   evaluated.
-
-   The filter example compiles to ten rules.  Writing [aux b x a] for the
-   auxiliary relation [aux_rel' b (Some x) a] and dropping the tag
-   constructors, they read:
-
-     blk0(0).                                        (* initial program counter *)
-     mut0(0, 20, "amy").                             (* initial store *)
-     mut0(0, 15, "bob").
-     mut0(t+1, V0, V1) :- aux 0 0 0(t, V0, V1), blk0(t).
-     aux 0 0 0(t, age, name) :- mut0(t, age, name).          (* x0 := the table *)
-     mut1(t+1, V0, V1) :- aux 0 1 0(t, V0, V1), blk0(t).
-     aux 0 1 0(t, R_age, R_name) :- aux 0 1 2(t, R_age, R_name),
-                                    aux 0 1 1(t, 18 < R_age).  (* x1 := filter ... *)
-     aux 0 1 1(t, true).
-     aux 0 1 2(t, age, name) :- mut0(t, age, name).
-     terminate(t+1) :- blk0(t).
-
-   The guard is encoded by requiring the predicate's *value* to appear in the
-   relation that holds only [true]; that is what makes bob underivable, and it
-   is the shape the proof of (5) inverts.  [Compute
-   (compile ex_filter).(program.rules)] prints the rules above in full. *)
+   evaluated. *)
 
 Section Examples.
   Local Open Scope string_scope.
@@ -318,6 +297,17 @@ Section Examples.
 
   (* (1) the source program *)
 
+  (* Two set-valued globals: [x0], a table of (age, name) rows, and [x1], the
+     rows of [x0] whose age is over 18.  There is one block, which assigns both
+     globals and returns:
+
+       block 0:  x0, x1 := x0, (filter r from x0 where 18 < r.age)
+                 return
+
+     A block assigns every global at once, so a global that should keep its
+     value is re-assigned from itself.  The initial store holds amy (20) and bob
+     (15) in [x0], with [x1] empty. *)
+
   Definition person : list (string * type) := [("age", TInt); ("name", TString)].
   Definition mk_person (a : Z) (n : string) : Value.value :=
     VRecord [("age", VInt a); ("name", VString n)].
@@ -337,7 +327,31 @@ Section Examples.
 
   (* (2) the Datalog program the compiler produces from it *)
 
+  (* Ten rules.  Writing [aux b x a] for the auxiliary relation
+     [aux_rel' b (Some x) a], [t] for the timestamp column, and dropping the tag
+     constructors:
+
+       blk0(0).                                       (* initial program counter *)
+       mut0(0, 20, "amy").                            (* initial store *)
+       mut0(0, 15, "bob").
+       mut0(t+1, V0, V1) :- aux 0 0 0(t, V0, V1), blk0(t).
+       aux 0 0 0(t, age, name) :- mut0(t, age, name).         (* x0 := the table *)
+       mut1(t+1, V0, V1) :- aux 0 1 0(t, V0, V1), blk0(t).
+       aux 0 1 0(t, R_age, R_name) :- aux 0 1 2(t, R_age, R_name),
+                                      aux 0 1 1(t, 18 < R_age).   (* the filter *)
+       aux 0 1 1(t, true).
+       aux 0 1 2(t, age, name) :- mut0(t, age, name).
+       terminate(t+1) :- blk0(t).
+
+     A guard is encoded by requiring the predicate's *value* to appear in the
+     relation that holds only [true]; that is what makes bob underivable below,
+     and it is the shape the proof of (5) inverts.
+     [Compute (compile ex_filter).(program.rules)] prints them in full. *)
+
   Definition dl_filter : program := compile ex_filter.
+
+  Lemma dl_filter_rule_count : List.length dl_filter.(program.rules) = 10.
+  Proof. reflexivity. Qed.
 
   (* (3) a record in the output of the Datalog program, derived in Datalog *)
 
@@ -543,6 +557,18 @@ Section Examples.
 
   (* (1) the source program *)
 
+  (* Three set-valued globals: employees [x0] as (did, name), departments [x1]
+     as (did, dname), and a report [x2] as (dept, who).  One block:
+
+       block 0:  x0, x1, x2 := x0, x1,
+                   (join p from x0, d from x1 where p.did = d.did
+                      produce { who = p.name, dept = d.dname })
+                 return
+
+     amy sits in department 1 and bob in department 2, and only department 1
+     exists, so exactly one pair matches.  The produced record's fields are
+     sorted by name, so the report's columns are (dept, who). *)
+
   Definition emp : list (string * type) := [("did", TInt); ("name", TString)].
   Definition dept : list (string * type) := [("did", TInt); ("dname", TString)].
   Definition rpt : list (string * type) := [("dept", TString); ("who", TString)].
@@ -571,7 +597,33 @@ Section Examples.
 
   (* (2) the Datalog program the compiler produces from it *)
 
+  (* Fourteen rules, in the same notation as above:
+
+       blk0(0).
+       mut0(0, 1, "amy").                             (* initial employees *)
+       mut0(0, 2, "bob").
+       mut1(0, 1, "eng").                             (* initial departments *)
+       mut0(t+1, V0, V1) :- aux 0 0 0(t, V0, V1), blk0(t).
+       aux 0 0 0(t, did, name) :- mut0(t, did, name).            (* x0 := x0 *)
+       mut1(t+1, V0, V1) :- aux 0 1 0(t, V0, V1), blk0(t).
+       aux 0 1 0(t, did, dname) :- mut1(t, did, dname).          (* x1 := x1 *)
+       mut2(t+1, V0, V1) :- aux 0 2 0(t, V0, V1), blk0(t).
+       aux 0 2 0(t, D_dname, P_name) :- aux 0 2 2(t, P_did, P_name),
+                                        aux 0 2 4(t, D_did, D_dname),
+                                        aux 0 2 1(t, P_did = D_did).
+       aux 0 2 1(t, true).
+       aux 0 2 2(t, did, name) :- mut0(t, did, name).      (* the left operand *)
+       aux 0 2 4(t, did, dname) :- mut1(t, did, dname).    (* the right operand *)
+       terminate(t+1) :- blk0(t).
+
+     The join's two operands get their own relations (2 and 4), the key test
+     goes through the "true" relation (1) like a filter's guard, and the head
+     builds the projected record directly. *)
+
   Definition dl_join : program := compile ex_join.
+
+  Lemma dl_join_rule_count : List.length dl_join.(program.rules) = 14.
+  Proof. reflexivity. Qed.
 
   (* (3) a record in the output of the Datalog program: amy works in
          engineering, so the join pairs her row with that department *)
@@ -755,6 +807,21 @@ Section Examples.
 
   (* (1) the source program *)
 
+  (* A boolean flag [x0] and a set [x1].  Block 0 flips the flag, inserts a row
+     into the set, and branches on the flag; block 1 keeps both and returns:
+
+       block 0:  x0, x1 := (not x0), (insert {age = 1, name = "a"} into x1)
+                 if x0 then goto 0 else goto 1
+       block 1:  x0, x1 := x0, x1
+                 return
+
+     Both the assignments and the branch read the store from *before* the step,
+     so the branch tests the old flag.  Starting from [x0 = true] with [x1]
+     empty: block 0 runs, the flag becomes false and the row is inserted, and
+     control returns to block 0; it runs again, the flag becomes true, the
+     second insertion changes nothing, and control leaves the loop for block 1,
+     which returns. *)
+
   Definition ex_loop : cfg :=
     {| sig_blks :=
          {| sig := [TBool; TSet (TRecord person)];
@@ -771,7 +838,35 @@ Section Examples.
 
   (* (2) the Datalog program the compiler produces from it *)
 
+  (* Sixteen rules -- two blocks, so the auxiliary relations carry the block
+     number as well; [aux b _ a] is the relation for block [b]'s branch
+     condition, [aux_rel' b None a]:
+
+       blk0(0).                                       (* initial program counter *)
+       mut0(0, true).                                 (* initial flag; x1 is empty *)
+       mut0(t+1, V) :- aux 0 0 0(t, V), blk0(t).
+       aux 0 0 0(t, not V) :- mut0(t, V).                       (* x0 := not x0 *)
+       mut1(t+1, V0, V1) :- aux 0 1 0(t, V0, V1), blk0(t).
+       aux 0 1 0(t, 1, "a").                              (* the inserted row *)
+       aux 0 1 0(t, age, name) :- aux 0 1 1(t, age, name).   (* and the old rows *)
+       aux 0 1 1(t, age, name) :- mut1(t, age, name).
+       aux 0 _ 0(t, V) :- mut0(t, V).                    (* the branch condition *)
+       blk0(t+1) :- blk0(t), aux 0 _ 0(t, true).                  (* back edge *)
+       blk1(t+1) :- blk0(t), aux 0 _ 0(t, false).                 (* exit edge *)
+       mut0(t+1, V) :- aux 1 0 0(t, V), blk1(t).
+       aux 1 0 0(t, V) :- mut0(t, V).
+       mut1(t+1, V0, V1) :- aux 1 1 0(t, V0, V1), blk1(t).
+       aux 1 1 0(t, age, name) :- mut1(t, age, name).
+       terminate(t+1) :- blk1(t).
+
+     Set insertion becomes two rules for one relation: the new row, and a copy
+     of whatever the old set held.  Termination is reachable only through
+     block 1, which is what the proof of (5) exploits. *)
+
   Definition dl_loop : program := compile ex_loop.
+
+  Lemma dl_loop_rule_count : List.length dl_loop.(program.rules) = 16.
+  Proof. reflexivity. Qed.
 
   (* (3) a record in the output of the Datalog program: the flag starts [true],
          so after one step control is back at the head of the loop *)
