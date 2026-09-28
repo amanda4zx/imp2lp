@@ -1,5 +1,5 @@
-From imp2lp.withvarSet Require Import SrcLang Intermediate Utils Src2IR IR2Datalog.
-From imp2lp Require Import Value.
+From imp2lp.withvarSet Require Import SrcLang Intermediate Utils TargetLang Src2IR IR2Datalog.
+From imp2lp Require Import Value MyTactics.
 From Stdlib Require Import List String ZArith Lia.
 From Datalog Require Import Pftree Datalog.
 From coqutil Require Import Map.Interface.
@@ -254,7 +254,7 @@ Section Examples.
       nf.(normal_fact.args) = vs.
   Proof.
     intros ctx c nf vs [_ Hargs] Hvs.
-    eapply IR2Datalog.Forall2_interp_det; [ exact Hargs | exact Hvs ].
+    eapply TargetLang.Forall2_interp_det; [ exact Hargs | exact Hvs ].
   Qed.
 
   (* refuting a rule whose conclusion is on the wrong relation; [Hrel0] is the
@@ -925,23 +925,20 @@ Section Examples.
   (* (4) hence the source program is back at block 0 after one step *)
 
   Corollary src_loop_repeats :
-    forall g_d,
-      cfg_steps (venv := venv_ex) ex_loop.(sig_blks) ex_loop.(str_ptr) 1
-      = Some g_d ->
-      g_d.(ptr) = Some 0.
+    match cfg_steps (venv := venv_ex) ex_loop.(sig_blks) ex_loop.(str_ptr) 1 with
+    | Some g_d => g_d.(ptr) = Some 0
+    | None => False
+    end.
   Proof.
-    intros g_d Hsteps.
     pose proof (compile_sound ex_loop ex_loop_wt (blk_rel 0) [] 1
                   dl_loop_repeats) as Hst.
-    rewrite Hsteps in Hst.
-    destruct Hst as [Hstr | Hptr].
-    - exfalso. destruct Hstr as [x [v [vs' [_ [_ Heq]]]]].
-      apply mk_fact_inj_ir in Heq. destruct Heq as [Hr _].
-      apply glob_rel_inj_ir in Hr. discriminate Hr.
-    - destruct (ptr g_d) as [n | ]; cbn [lower_ptr] in Hptr;
-        apply mk_fact_inj_ir in Hptr; destruct Hptr as [Hr _];
-        apply glob_rel_inj_ir in Hr;
-        [ injection Hr as <-; reflexivity | discriminate Hr ].
+    destruct_match_hyp; intuition idtac.
+    unfold lower_state, lower_str, lower_ptr in *; cbn in *.
+    intuition idtac; cbn in *.
+    - repeat destruct_exists; intuition idtac.
+      discriminate.
+    - destruct_match_hyp; try discriminate.
+      injection H; intros; subst; reflexivity.
   Qed.
 
   (* (5) a record *not* in the output of the Datalog program: the program has
