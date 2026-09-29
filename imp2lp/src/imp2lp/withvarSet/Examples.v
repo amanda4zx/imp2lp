@@ -18,12 +18,22 @@ Import ListNotations.
          the proof builds the derivation out of the compiled rules and never
          mentions the source semantics;
      (4) the corresponding record in the output of the source program, obtained
-         from (3) by [compile_sound] -- again without running the source;
+         from (3) by the matching soundness theorem -- again without running
+         the source;
      (5) a record *not* in the output of the Datalog program, proved by
          inverting the compiled rules: only rules whose conclusion is on the
          right relation can fire, and each of those is refuted in turn;
      (6) the corresponding record is not in the output of the source program,
-         obtained from (5) by [compile_complete].
+         obtained from (5) by the matching completeness theorem.
+
+   Which theorem matches depends on the fact.  The compiler's last stage adds a
+   result relation [resx] for each mutable variable [x], holding its value once
+   the run has terminated and carrying no timestamp; facts on those relations
+   cross by [compile_result_sound] and [compile_result_complete], which speak
+   of a terminating run.  Facts about one particular step stay on the
+   timestamped relations and cross by [compile_sound] and [compile_complete],
+   which relate time [t] to the state after [t] steps.  Each example below says
+   which it uses and why.
 
    So each example transfers a positive and a negative fact across the compiler
    in the two directions the theorems provide, with the source semantics never
@@ -210,9 +220,12 @@ Section Examples.
   Lemma dl_filter_rule_count : List.length dl_filter.(program.rules) = 12.
   Proof. reflexivity. Qed.
 
-  (* (3) a record in the output of the Datalog program, derived in Datalog *)
+  (* (3) a record in the output of the Datalog program, derived in Datalog.
+         The result relation collects what a variable holds at termination, so
+         the derivation has two halves: the row is in [mut1] at step one, and
+         the program has stopped by then. *)
 
-  Lemma dl_filter_has_amy :
+  Lemma dl_filter_mut1_amy :
     program.interp dl_filter (fun _ => False)
       (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 1);
                       normal_fact.args := [DVNat 1; DVInt 20; DVString "amy"] |}).
@@ -296,38 +309,82 @@ Section Examples.
       apply Forall_nil.
   Qed.
 
-  (* (4) hence the source program's table holds that row -- by soundness, with
-         no appeal to the source semantics *)
+  Lemma dl_filter_terminates :
+    program.interp dl_filter (fun _ => False)
+      (fact.normal {| normal_fact.rel := glob_rel' terminate_rel;
+                      normal_fact.args := [DVNat 1] |}).
+  Proof.
+    (* terminate(t+1) :- blk0(t) *)
+    eapply dl_step with
+      (c := {| clause.rel := glob_rel' terminate_rel;
+               clause.args := [one_plus time] |})
+      (ctx := map.put map.empty time_var (DVNat 0))
+      (fs := [ {| normal_fact.rel := glob_rel' (blk_rel 0);
+                  normal_fact.args := [DVNat 0] |} ]).
+    { dl_in. }
+    { split; [ reflexivity | dl_interp ]. }
+    { apply Forall2_cons; [ | apply Forall2_nil ].
+      split; [ reflexivity | dl_interp ]. }
+    apply Forall_cons; [ | apply Forall_nil ].
+    eapply dl_step with
+      (c := {| clause.rel := glob_rel' (blk_rel 0); clause.args := [zero] |})
+      (ctx := map.empty) (fs := @nil normal_fact).
+    { dl_in. }
+    { split; [ reflexivity | dl_interp ]. }
+    { apply Forall2_nil. }
+    apply Forall_nil.
+  Qed.
+
+  (* the result relation collects the row, because the run has stopped *)
+  Lemma dl_filter_has_amy :
+    program.interp dl_filter (fun _ => False)
+      (fact.normal {| normal_fact.rel := res_rel' 1;
+                      normal_fact.args := [DVInt 20; DVString "amy"] |}).
+  Proof.
+    eapply dl_step with
+      (c := {| clause.rel := res_rel' 1; clause.args := mut_args 2 |})
+      (ctx := res_ctx (DVNat 1) [DVInt 20; DVString "amy"])
+      (fs := [ {| normal_fact.rel := glob_rel' (mut_rel 1);
+                  normal_fact.args := [DVNat 1; DVInt 20; DVString "amy"] |};
+               {| normal_fact.rel := glob_rel' terminate_rel;
+                  normal_fact.args := [DVNat 1] |} ]).
+    { dl_in. }
+    { split; [ reflexivity | apply (res_ctx_args (DVNat 1)) ]. }
+    { apply Forall2_cons.
+      - split; [ reflexivity | ].
+        apply Forall2_cons; [ | apply (res_ctx_args (DVNat 1)) ].
+        constructor. apply res_ctx_time.
+      - apply Forall2_cons; [ | apply Forall2_nil ].
+        split; [ reflexivity | ].
+        apply Forall2_cons; [ | apply Forall2_nil ].
+        constructor. apply res_ctx_time. }
+    apply Forall_cons; [ exact dl_filter_mut1_amy | ].
+    apply Forall_cons; [ exact dl_filter_terminates | apply Forall_nil ].
+  Qed.
+
+  (* (4) hence the source program stops, and its table holds that row -- by
+         soundness, with no appeal to the source semantics *)
 
   Corollary src_filter_has_amy :
-    forall g_d,
-      cfg_steps (venv := venv_ex) ex_filter.(sig_blks) ex_filter.(str_ptr) 1
-      = Some g_d ->
-      exists v, nth_error g_d.(str) 1 = Some v /\
-             In [DVInt 20; DVString "amy"] (lower_value v).
+    exists ts g_d v,
+      cfg_steps (venv := venv_ex) ex_filter.(sig_blks) ex_filter.(str_ptr) ts
+      = Some g_d /\
+        g_d.(ptr) = None /\
+        nth_error g_d.(str) 1 = Some v /\
+        In [DVInt 20; DVString "amy"] (lower_value v).
   Proof.
-    intros g_d Hsteps.
-    pose proof (compile_sound ex_filter ex_filter_wt (mut_rel 1)
-                  [DVInt 20; DVString "amy"] 1 dl_filter_has_amy) as Hst.
-    rewrite Hsteps in Hst.
-    destruct Hst as [Hstr | Hptr].
-    - destruct Hstr as [x [v [vs' [Hnth [Hin Heq]]]]].
-      apply mk_fact_inj_ir in Heq. destruct Heq as [Hr Hus].
-      apply glob_rel_inj_ir in Hr. injection Hr as <-. subst vs'. eauto.
-    - exfalso. destruct (ptr g_d) as [n | ]; cbn [lower_ptr] in Hptr;
-        apply mk_fact_inj_ir in Hptr; destruct Hptr as [Hr _];
-        apply glob_rel_inj_ir in Hr; discriminate Hr.
+    eapply compile_result_sound; [ apply ex_filter_wt | exact dl_filter_has_amy ].
   Qed.
 
   (* (5) a record *not* in the output of the Datalog program: bob fails the
          guard, and no rule can produce him *)
 
-  Lemma dl_filter_no_bob :
+  Lemma dl_filter_no_bob_at : forall w,
     ~ program.interp dl_filter (fun _ => False)
         (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 1);
-                        normal_fact.args := [DVNat 1; DVInt 15; DVString "bob"] |}).
+                        normal_fact.args := w :: [DVInt 15; DVString "bob"] |}).
   Proof.
-    intros H1.
+    intros w H1.
     (* the only rule concluding [mut1] is the store update, so bob's columns
        must already sit in the filter's output relation one step earlier *)
     apply dl_invert in H1. destruct H1 as [ [] | [rl1 [l1 [Hin1 [Hi1 Hall1]]]] ].
@@ -340,11 +397,10 @@ Section Examples.
     inversion Hargs1 as [ | ? ? ? ? Ht1 Hq1 ]; subst.
     inversion Hq1 as [ | ? ? ? ? Hm0 Hq1' ]; subst.
     inversion Hq1' as [ | ? ? ? ? Hm1 _ ]; subst.
-    apply interp_one_plus in Ht1. destruct Ht1 as [n1 [Hn1 Ht1]].
-    injection Hn1 as <-.
+    apply interp_one_plus in Ht1. destruct Ht1 as [n1 [Hn1 Ht1]]. subst w.
     inversion Hh1 as [ | ? nfA ? fsA HcA _ ]; subst.
     pose proof (Forall_inv Hall1) as HdA.
-    assert (HargsA : nfA.(normal_fact.args) = [DVNat 0; DVInt 15; DVString "bob"]).
+    assert (HargsA : nfA.(normal_fact.args) = [DVNat n1; DVInt 15; DVString "bob"]).
     { eapply clause_args_det; [ exact HcA | ]. cbn [clause.args].
       repeat apply Forall2_cons; try apply Forall2_nil; assumption. }
     destruct HcA as [HrelA _].
@@ -392,20 +448,34 @@ Section Examples.
     cbn in Hfn. discriminate Hfn.
   Qed.
 
-  (* (6) hence the source program's table does not hold that row -- by
+  (* no run of the program can put bob in the result relation either *)
+  Lemma dl_filter_no_bob :
+    ~ program.interp dl_filter (fun _ => False)
+        (fact.normal {| normal_fact.rel := res_rel' 1;
+                        normal_fact.args := [DVInt 15; DVString "bob"] |}).
+  Proof.
+    intros H. unfold dl_filter, compile in H.
+    apply result_fact_inv in H; [ | apply lower_dprog_core_res_free ].
+    destruct H as [n [w [_ [_ [Hmut _]]]]].
+    eapply dl_filter_no_bob_at.
+    eapply interp_incl_tgt; [ | exact Hmut ].
+    unfold lower_dprog, with_results. apply incl_appl, incl_refl.
+  Qed.
+
+  (* (6) hence no terminating state of the source program holds that row -- by
          completeness, again with no appeal to the source semantics *)
 
   Corollary src_filter_no_bob :
-    forall g_d v,
-      cfg_steps (venv := venv_ex) ex_filter.(sig_blks) ex_filter.(str_ptr) 1
+    forall ts g_d v,
+      cfg_steps (venv := venv_ex) ex_filter.(sig_blks) ex_filter.(str_ptr) ts
       = Some g_d ->
+      g_d.(ptr) = None ->
       nth_error g_d.(str) 1 = Some v ->
       ~ In [DVInt 15; DVString "bob"] (lower_value v).
   Proof.
-    intros g_d v Hsteps Hnth Hin.
+    intros ts g_d v Hsteps Hptr Hnth Hin.
     apply dl_filter_no_bob.
-    eapply compile_complete; [ apply ex_filter_wt | exact Hsteps | ].
-    left. exists 1, v, [DVInt 15; DVString "bob"]. auto.
+    eapply compile_result_complete; try eassumption. apply ex_filter_wt.
   Qed.
 
   (* ================================================================= *)
@@ -486,9 +556,11 @@ Section Examples.
   Proof. reflexivity. Qed.
 
   (* (3) a record in the output of the Datalog program: amy works in
-         engineering, so the join pairs her row with that department *)
+         engineering, so the join pairs her row with that department.  As in
+         example 1 the result relation takes two halves: the row in [mut2] at
+         step one, and the fact that the run has terminated by then *)
 
-  Lemma dl_join_has_pair :
+  Lemma dl_join_mut2_pair :
     program.interp dl_join (fun _ => False)
       (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 2);
                       normal_fact.args :=
@@ -603,31 +675,79 @@ Section Examples.
       apply Forall_nil.
   Qed.
 
-  (* (4) hence the source program's report table holds that row *)
+  Lemma dl_join_terminates :
+    program.interp dl_join (fun _ => False)
+      (fact.normal {| normal_fact.rel := glob_rel' terminate_rel;
+                      normal_fact.args := [DVNat 1] |}).
+  Proof.
+    (* terminate(t+1) :- blk0(t) *)
+    eapply dl_step with
+      (c := {| clause.rel := glob_rel' terminate_rel;
+               clause.args := [one_plus time] |})
+      (ctx := map.put map.empty time_var (DVNat 0))
+      (fs := [ {| normal_fact.rel := glob_rel' (blk_rel 0);
+                  normal_fact.args := [DVNat 0] |} ]).
+    { dl_in. }
+    { split; [ reflexivity | dl_interp ]. }
+    { apply Forall2_cons; [ | apply Forall2_nil ].
+      split; [ reflexivity | dl_interp ]. }
+    apply Forall_cons; [ | apply Forall_nil ].
+    eapply dl_step with
+      (c := {| clause.rel := glob_rel' (blk_rel 0); clause.args := [zero] |})
+      (ctx := map.empty) (fs := @nil normal_fact).
+    { dl_in. }
+    { split; [ reflexivity | dl_interp ]. }
+    { apply Forall2_nil. }
+    apply Forall_nil.
+  Qed.
+
+  Lemma dl_join_has_pair :
+    program.interp dl_join (fun _ => False)
+      (fact.normal {| normal_fact.rel := res_rel' 2;
+                      normal_fact.args := [DVString "eng"; DVString "amy"] |}).
+  Proof.
+    (* res2(V0, V1) :- mut2(t, V0, V1), terminate(t) *)
+    eapply dl_step with
+      (c := {| clause.rel := res_rel' 2; clause.args := mut_args 2 |})
+      (ctx := res_ctx (DVNat 1) [DVString "eng"; DVString "amy"])
+      (fs := [ {| normal_fact.rel := glob_rel' (mut_rel 2);
+                  normal_fact.args :=
+                    [DVNat 1; DVString "eng"; DVString "amy"] |};
+               {| normal_fact.rel := glob_rel' terminate_rel;
+                  normal_fact.args := [DVNat 1] |} ]).
+    { dl_in. }
+    { split; [ reflexivity | apply (res_ctx_args (DVNat 1)) ]. }
+    { apply Forall2_cons.
+      - split; [ reflexivity | ].
+        apply Forall2_cons; [ | apply (res_ctx_args (DVNat 1)) ].
+        constructor. apply res_ctx_time.
+      - apply Forall2_cons; [ | apply Forall2_nil ].
+        split; [ reflexivity | ].
+        apply Forall2_cons; [ | apply Forall2_nil ].
+        constructor. apply res_ctx_time. }
+    apply Forall_cons; [ exact dl_join_mut2_pair | ].
+    apply Forall_cons; [ exact dl_join_terminates | apply Forall_nil ].
+  Qed.
+
+  (* (4) hence the source program stops, and its report table holds that row *)
 
   Corollary src_join_has_pair :
-    forall g_d,
-      cfg_steps (venv := venv_ex) ex_join.(sig_blks) ex_join.(str_ptr) 1
-      = Some g_d ->
-      exists v, nth_error g_d.(str) 2 = Some v /\
-             In [DVString "eng"; DVString "amy"] (lower_value v).
+    exists ts g_d v,
+      cfg_steps (venv := venv_ex) ex_join.(sig_blks) ex_join.(str_ptr) ts
+      = Some g_d /\
+        g_d.(ptr) = None /\
+        nth_error g_d.(str) 2 = Some v /\
+        In [DVString "eng"; DVString "amy"] (lower_value v).
   Proof.
-    intros g_d Hsteps.
-    pose proof (compile_sound ex_join ex_join_wt (mut_rel 2)
-                  [DVString "eng"; DVString "amy"] 1 dl_join_has_pair) as Hst.
-    rewrite Hsteps in Hst.
-    destruct Hst as [Hstr | Hptr].
-    - destruct Hstr as [x [v [vs' [Hnth [Hin Heq]]]]].
-      apply mk_fact_inj_ir in Heq. destruct Heq as [Hr Hus].
-      apply glob_rel_inj_ir in Hr. injection Hr as <-. subst vs'. eauto.
-    - exfalso. destruct (ptr g_d) as [n | ]; cbn [lower_ptr] in Hptr;
-        apply mk_fact_inj_ir in Hptr; destruct Hptr as [Hr _];
-        apply glob_rel_inj_ir in Hr; discriminate Hr.
+    eapply compile_result_sound; [ apply ex_join_wt | exact dl_join_has_pair ].
   Qed.
 
   (* (5) a record *not* in the output of the Datalog program: nothing is in the
          report before the block has run, because the only rule concluding
-         [mut2] concludes it at a successor time *)
+         [mut2] concludes it at a successor time.  This one is a statement
+         about a particular step, so it stays at the timestamped level: ruling
+         a row out of the *result* relation would mean ruling it out at every
+         terminating time, which needs an invariant rather than one inversion *)
 
   Lemma dl_join_no_report_at_0 :
     ~ program.interp dl_join (fun _ => False)
@@ -731,7 +851,9 @@ Section Examples.
   Proof. reflexivity. Qed.
 
   (* (3) a record in the output of the Datalog program: the flag starts [true],
-         so after one step control is back at the head of the loop *)
+         so after one step control is back at the head of the loop.  That is a
+         statement about one step, so it is timestamped; the result-level fact
+         for this program follows it below *)
 
   Lemma dl_loop_repeats :
     program.interp dl_loop (fun _ => False)
@@ -784,7 +906,9 @@ Section Examples.
       apply Forall_nil.
   Qed.
 
-  (* (4) hence the source program is back at block 0 after one step *)
+  (* (4) hence the source program is back at block 0 after one step, and --
+         via the result relation -- it does eventually stop with the inserted
+         row in its set *)
 
   Corollary src_loop_repeats :
     match cfg_steps (venv := venv_ex) ex_loop.(sig_blks) ex_loop.(str_ptr) 1 with
@@ -803,9 +927,259 @@ Section Examples.
       injection H; intros; subst; reflexivity.
   Qed.
 
+  (* and the whole run, at the result level: the flag is false at step one, so
+     the second pass through block 0 leaves the loop, block 1 returns, and the
+     row inserted on the first pass survives into the result relation.  The
+     chain below follows that trace fact by fact *)
+
+  (* x0 := not x0, so the flag is false one step in *)
+  Lemma dl_loop_flag_false_at_1 :
+    program.interp dl_loop (fun _ => False)
+      (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 0);
+                      normal_fact.args := [DVNat 1; DVBool false] |}).
+  Proof.
+    (* mut0(t+1, V) :- aux 0 0 0(t, V), blk0(t) *)
+    eapply dl_step with
+      (c := {| clause.rel := glob_rel' (mut_rel 0);
+               clause.args := [one_plus time; expr.var (dvar' (mut_var 0))] |})
+      (hyps := [ {| clause.rel := aux_rel' 0 (Some 0) 0;
+                    clause.args := [time; expr.var (dvar' (mut_var 0))] |};
+                 {| clause.rel := glob_rel' (blk_rel 0);
+                    clause.args := [time] |} ])
+      (ctx := map.put (map.put map.empty time_var (DVNat 0))
+                (dvar' (mut_var 0)) (DVBool false))
+      (fs := [ {| normal_fact.rel := aux_rel' 0 (Some 0) 0;
+                  normal_fact.args := [DVNat 0; DVBool false] |};
+               {| normal_fact.rel := glob_rel' (blk_rel 0);
+                  normal_fact.args := [DVNat 0] |} ]).
+    { dl_in. }
+    { split; [ reflexivity | dl_interp ]. }
+    { repeat apply Forall2_cons; try apply Forall2_nil;
+        split; [ reflexivity | dl_interp | reflexivity | dl_interp ]. }
+    apply Forall_cons; [ | apply Forall_cons; [ | apply Forall_nil ] ].
+    - (* aux 0 0 0(t, not V) :- mut0(t, V), with V the initial [true] *)
+      eapply dl_step with
+        (c := {| clause.rel := aux_rel' 0 (Some 0) 0;
+                 clause.args := [time;
+                                 expr.app (fnB fn_Not)
+                                   [expr.var (dvar' (mut_var 0))]] |})
+        (ctx := map.put (map.put map.empty time_var (DVNat 0))
+                  (dvar' (mut_var 0)) (DVBool true))
+        (fs := [ {| normal_fact.rel := glob_rel' (mut_rel 0);
+                    normal_fact.args := [DVNat 0; DVBool true] |} ]).
+      { dl_in. }
+      { split; [ reflexivity | dl_interp ]. }
+      { apply Forall2_cons; [ | apply Forall2_nil ].
+        split; [ reflexivity | dl_interp ]. }
+      apply Forall_cons; [ | apply Forall_nil ].
+      eapply dl_step with
+        (c := {| clause.rel := glob_rel' (mut_rel 0);
+                 clause.args := [zero; expr.app (fnB (fn_BLit true)) []] |})
+        (ctx := map.empty) (fs := @nil normal_fact).
+      { dl_in. }
+      { split; [ reflexivity | dl_interp ]. }
+      { apply Forall2_nil. }
+      apply Forall_nil.
+    - eapply dl_step with
+        (c := {| clause.rel := glob_rel' (blk_rel 0); clause.args := [zero] |})
+        (ctx := map.empty) (fs := @nil normal_fact).
+      { dl_in. }
+      { split; [ reflexivity | dl_interp ]. }
+      { apply Forall2_nil. }
+      apply Forall_nil.
+  Qed.
+
+  (* so the second pass through block 0 takes the exit edge *)
+  Lemma dl_loop_exits :
+    program.interp dl_loop (fun _ => False)
+      (fact.normal {| normal_fact.rel := glob_rel' (blk_rel 1);
+                      normal_fact.args := [DVNat 2] |}).
+  Proof.
+    (* blk1(t+1) :- blk0(t), aux 0 _ 0(t, false) *)
+    eapply dl_step with
+      (c := {| clause.rel := glob_rel' (blk_rel 1);
+               clause.args := [one_plus time] |})
+      (ctx := map.put map.empty time_var (DVNat 1))
+      (fs := [ {| normal_fact.rel := glob_rel' (blk_rel 0);
+                  normal_fact.args := [DVNat 1] |};
+               {| normal_fact.rel := aux_rel' 0 None 0;
+                  normal_fact.args := [DVNat 1; DVBool false] |} ]).
+    { dl_in. }
+    { split; [ reflexivity | dl_interp ]. }
+    { repeat apply Forall2_cons; try apply Forall2_nil;
+        split; [ reflexivity | dl_interp | reflexivity | dl_interp ]. }
+    apply Forall_cons; [ exact dl_loop_repeats | ].
+    apply Forall_cons; [ | apply Forall_nil ].
+    (* the branch condition reads the flag, which is now false *)
+    eapply dl_step with
+      (c := {| clause.rel := aux_rel' 0 None 0;
+               clause.args := [time; expr.var (dvar' (mut_var 0))] |})
+      (ctx := map.put (map.put map.empty time_var (DVNat 1))
+                (dvar' (mut_var 0)) (DVBool false))
+      (fs := [ {| normal_fact.rel := glob_rel' (mut_rel 0);
+                  normal_fact.args := [DVNat 1; DVBool false] |} ]).
+    { dl_in. }
+    { split; [ reflexivity | dl_interp ]. }
+    { apply Forall2_cons; [ | apply Forall2_nil ].
+      split; [ reflexivity | dl_interp ]. }
+    apply Forall_cons; [ exact dl_loop_flag_false_at_1 | apply Forall_nil ].
+  Qed.
+
+  (* block 1 returns, so the run is over at step three *)
+  Lemma dl_loop_terminates :
+    program.interp dl_loop (fun _ => False)
+      (fact.normal {| normal_fact.rel := glob_rel' terminate_rel;
+                      normal_fact.args := [DVNat 3] |}).
+  Proof.
+    (* terminate(t+1) :- blk1(t) *)
+    eapply dl_step with
+      (c := {| clause.rel := glob_rel' terminate_rel;
+               clause.args := [one_plus time] |})
+      (ctx := map.put map.empty time_var (DVNat 2))
+      (fs := [ {| normal_fact.rel := glob_rel' (blk_rel 1);
+                  normal_fact.args := [DVNat 2] |} ]).
+    { dl_in. }
+    { split; [ reflexivity | dl_interp ]. }
+    { apply Forall2_cons; [ | apply Forall2_nil ].
+      split; [ reflexivity | dl_interp ]. }
+    apply Forall_cons; [ exact dl_loop_exits | apply Forall_nil ].
+  Qed.
+
+  (* the insertion on the first pass *)
+  Lemma dl_loop_row_at_2 :
+    program.interp dl_loop (fun _ => False)
+      (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 1);
+                      normal_fact.args :=
+                        [DVNat 2; DVInt 1; DVString "a"] |}).
+  Proof.
+    (* mut1(t+1, V0, V1) :- aux 0 1 0(t, V0, V1), blk0(t) *)
+    eapply dl_step with
+      (c := {| clause.rel := glob_rel' (mut_rel 1);
+               clause.args := [one_plus time; expr.var (dvar' (mut_var 0));
+                               expr.var (dvar' (mut_var 1))] |})
+      (hyps := [ {| clause.rel := aux_rel' 0 (Some 1) 0;
+                    clause.args := [time; expr.var (dvar' (mut_var 0));
+                                    expr.var (dvar' (mut_var 1))] |};
+                 {| clause.rel := glob_rel' (blk_rel 0);
+                    clause.args := [time] |} ])
+      (ctx := map.put (map.put (map.put map.empty time_var (DVNat 1))
+                         (dvar' (mut_var 0)) (DVInt 1))
+                (dvar' (mut_var 1)) (DVString "a"))
+      (fs := [ {| normal_fact.rel := aux_rel' 0 (Some 1) 0;
+                  normal_fact.args := [DVNat 1; DVInt 1; DVString "a"] |};
+               {| normal_fact.rel := glob_rel' (blk_rel 0);
+                  normal_fact.args := [DVNat 1] |} ]).
+    { dl_in. }
+    { split; [ reflexivity | dl_interp ]. }
+    { repeat apply Forall2_cons; try apply Forall2_nil;
+        split; [ reflexivity | dl_interp | reflexivity | dl_interp ]. }
+    apply Forall_cons; [ | apply Forall_cons; [ exact dl_loop_repeats
+                                              | apply Forall_nil ] ].
+    (* the inserted row is a fact rule, at every time *)
+    eapply dl_step with
+      (c := {| clause.rel := aux_rel' 0 (Some 1) 0;
+               clause.args := [time; expr.app (fnZ (fn_ZLit 1)) [];
+                               expr.app (fnS (fn_SLit "a")) []] |})
+      (ctx := map.put map.empty time_var (DVNat 1))
+      (fs := @nil normal_fact).
+    { dl_in. }
+    { split; [ reflexivity | dl_interp ]. }
+    { apply Forall2_nil. }
+    apply Forall_nil.
+  Qed.
+
+  (* block 1 copies the set through, so the row is still there when the run
+     stops *)
+  Lemma dl_loop_row_at_3 :
+    program.interp dl_loop (fun _ => False)
+      (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 1);
+                      normal_fact.args :=
+                        [DVNat 3; DVInt 1; DVString "a"] |}).
+  Proof.
+    (* mut1(t+1, V0, V1) :- aux 1 1 0(t, V0, V1), blk1(t) *)
+    eapply dl_step with
+      (c := {| clause.rel := glob_rel' (mut_rel 1);
+               clause.args := [one_plus time; expr.var (dvar' (mut_var 0));
+                               expr.var (dvar' (mut_var 1))] |})
+      (hyps := [ {| clause.rel := aux_rel' 1 (Some 1) 0;
+                    clause.args := [time; expr.var (dvar' (mut_var 0));
+                                    expr.var (dvar' (mut_var 1))] |};
+                 {| clause.rel := glob_rel' (blk_rel 1);
+                    clause.args := [time] |} ])
+      (ctx := map.put (map.put (map.put map.empty time_var (DVNat 2))
+                         (dvar' (mut_var 0)) (DVInt 1))
+                (dvar' (mut_var 1)) (DVString "a"))
+      (fs := [ {| normal_fact.rel := aux_rel' 1 (Some 1) 0;
+                  normal_fact.args := [DVNat 2; DVInt 1; DVString "a"] |};
+               {| normal_fact.rel := glob_rel' (blk_rel 1);
+                  normal_fact.args := [DVNat 2] |} ]).
+    { dl_in. }
+    { split; [ reflexivity | dl_interp ]. }
+    { repeat apply Forall2_cons; try apply Forall2_nil;
+        split; [ reflexivity | dl_interp | reflexivity | dl_interp ]. }
+    apply Forall_cons; [ | apply Forall_cons; [ exact dl_loop_exits
+                                              | apply Forall_nil ] ].
+    (* aux 1 1 0(t, age, name) :- mut1(t, age, name) *)
+    eapply dl_step with
+      (c := {| clause.rel := aux_rel' 1 (Some 1) 0;
+               clause.args := [time; expr.var (dvar' (attr_var "age"));
+                               expr.var (dvar' (attr_var "name"))] |})
+      (ctx := map.put (map.put (map.put map.empty time_var (DVNat 2))
+                         (dvar' (attr_var "age")) (DVInt 1))
+                (dvar' (attr_var "name")) (DVString "a"))
+      (fs := [ {| normal_fact.rel := glob_rel' (mut_rel 1);
+                  normal_fact.args := [DVNat 2; DVInt 1; DVString "a"] |} ]).
+    { dl_in. }
+    { split; [ reflexivity | dl_interp ]. }
+    { apply Forall2_cons; [ | apply Forall2_nil ].
+      split; [ reflexivity | dl_interp ]. }
+    apply Forall_cons; [ exact dl_loop_row_at_2 | apply Forall_nil ].
+  Qed.
+
+  Lemma dl_loop_has_row :
+    program.interp dl_loop (fun _ => False)
+      (fact.normal {| normal_fact.rel := res_rel' 1;
+                      normal_fact.args := [DVInt 1; DVString "a"] |}).
+  Proof.
+    (* res1(V0, V1) :- mut1(t, V0, V1), terminate(t) *)
+    eapply dl_step with
+      (c := {| clause.rel := res_rel' 1; clause.args := mut_args 2 |})
+      (ctx := res_ctx (DVNat 3) [DVInt 1; DVString "a"])
+      (fs := [ {| normal_fact.rel := glob_rel' (mut_rel 1);
+                  normal_fact.args := [DVNat 3; DVInt 1; DVString "a"] |};
+               {| normal_fact.rel := glob_rel' terminate_rel;
+                  normal_fact.args := [DVNat 3] |} ]).
+    { dl_in. }
+    { split; [ reflexivity | apply (res_ctx_args (DVNat 3)) ]. }
+    { apply Forall2_cons.
+      - split; [ reflexivity | ].
+        apply Forall2_cons; [ | apply (res_ctx_args (DVNat 3)) ].
+        constructor. apply res_ctx_time.
+      - apply Forall2_cons; [ | apply Forall2_nil ].
+        split; [ reflexivity | ].
+        apply Forall2_cons; [ | apply Forall2_nil ].
+        constructor. apply res_ctx_time. }
+    apply Forall_cons; [ exact dl_loop_row_at_3 | ].
+    apply Forall_cons; [ exact dl_loop_terminates | apply Forall_nil ].
+  Qed.
+
+  (* hence the loop does stop, with that row in its set *)
+
+  Corollary src_loop_has_row :
+    exists ts g_d v,
+      cfg_steps (venv := venv_ex) ex_loop.(sig_blks) ex_loop.(str_ptr) ts
+      = Some g_d /\
+        g_d.(ptr) = None /\
+        nth_error g_d.(str) 1 = Some v /\
+        In [DVInt 1; DVString "a"] (lower_value v).
+  Proof.
+    eapply compile_result_sound; [ apply ex_loop_wt | exact dl_loop_has_row ].
+  Qed.
+
   (* (5) a record *not* in the output of the Datalog program: the program has
          not terminated after one step, because terminating needs control to
-         have reached block 1, which cannot happen at time 0 *)
+         have reached block 1, which cannot happen at time 0.  Being a
+         statement about one step, this one is timestamped *)
 
   Lemma dl_loop_not_done_at_1 :
     ~ program.interp dl_loop (fun _ => False)

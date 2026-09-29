@@ -206,19 +206,18 @@ Section WithMap.
   Qed.
 
   Theorem compile_result_complete :
-    forall (g_s : cfg_static) (g_d0 : cfg_dynamic) (ts : nat) (g_d : cfg_dynamic)
-      (x : nat) v vs,
-      well_typed_cfg {| sig_blks := g_s; str_ptr := g_d0 |} ->
-      cfg_steps (venv:=venv) g_s g_d0 ts = Some g_d ->
+    forall (g : cfg) (ts : nat) (g_d : cfg_dynamic) (x : nat) v vs,
+      well_typed_cfg g ->
+      cfg_steps (venv:=venv) g.(sig_blks) g.(str_ptr) ts = Some g_d ->
       g_d.(ptr) = None ->
       nth_error g_d.(str) x = Some v ->
       In vs (lower_value v) ->
-      program.interp (compile {| sig_blks := g_s; str_ptr := g_d0 |})
-        (fun _ => False)
+      program.interp (compile g) (fun _ => False)
         (fact.normal {| normal_fact.rel := res_rel' x;
                         normal_fact.args := vs |}).
   Proof.
-    intros g_s g_d0 ts g_d x v vs Hwt Hsteps Hptr Hnth Hin.
+    intros g. destruct g as [g_s g_d0]. cbn [sig_blks str_ptr].
+    intros ts g_d x v vs Hwt Hsteps Hptr Hnth Hin.
     destruct (lower_cfg_dprog_wf _ Hwt) as [aux Hwf].
     pose proof Hwt as Hwt'. unfold well_typed_cfg in Hwt'.
     cbn [sig_blks str_ptr] in Hwt'. destruct Hwt' as (Hsig & _ & _ & _).
