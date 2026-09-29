@@ -545,6 +545,9 @@ Section WithContext'.
       match r with
       | glob_rel' g => glob_rel g
       | aux_rel' _ _ a => aux_rel a
+      (* unreachable: only applied to facts the lowered rules derive, and none
+         of them concludes a result relation *)
+      | res_rel' x => glob_rel (mut_rel x)
       end.
 
     Definition reify_nf (nf : @normal_fact.normal_fact rel' dvalue) : ir_normal_fact :=
@@ -572,7 +575,7 @@ Section WithContext'.
                       end
                   | _ => True
                   end
-              | glob_rel' _ => True
+              | glob_rel' _ | res_rel' _ => True
               end
           | fact.meta _ => True
           end.
@@ -581,7 +584,8 @@ Section WithContext'.
       induction Hd as [ x Hq | x l Hstep Hall IH ]; [ contradiction | ].
       destruct Hstep as [nf hyps Hex | mf hyps Hex ];
         [ | cbn in Hex; inversion Hex ].
-      destruct (normal_fact.rel nf) as [ g | b x0 a ] eqn:Erel; [ exact I | ].
+      destruct (normal_fact.rel nf) as [ g | b x0 a | y ] eqn:Erel;
+        [ exact I | | exact I ].
       destruct (normal_fact.args nf) as [ | [ t | | | ] vs ] eqn:Eargs; try exact I.
       destruct (module_of pr b x0) as [ m | ] eqn:Emod; [ | exact I ].
       (* find the module rule that concluded this fact *)

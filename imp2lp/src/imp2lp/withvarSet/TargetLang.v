@@ -21,9 +21,12 @@ Import ListNotations.
 
 Variant rel' : Type :=
   | glob_rel' : global_rel -> rel'
-  | aux_rel' (b : nat) (x : option nat) (a : nat).
+  | aux_rel' (b : nat) (x : option nat) (a : nat)
+  | res_rel' (x : nat).
   (* b: block, x: Some i when lowering the assignment to variable i,
-     None for a branch condition; a: the IR's auxiliary relation number *)
+     None for a branch condition; a: the IR's auxiliary relation number.
+     res_rel' x: the value of mutable variable x at termination, with no
+     timestamp column -- the program's observable output. *)
 
 Variant var' : Type :=
   | dvar' (v : dvar)
