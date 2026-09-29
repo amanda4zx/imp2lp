@@ -515,11 +515,9 @@ Section Examples.
                         normal_fact.args := [DVInt 15; DVString "bob"] |}).
   Proof.
     intros H. unfold dl_filter, compile in H.
-    apply result_fact_inv in H; [ | apply lower_dprog_core_res_free ].
+    apply with_results_sound in H; [ | apply lower_dprog_core_res_free ].
     destruct H as [n [w [_ [_ [Hmut _]]]]].
-    eapply dl_filter_no_bob_at.
-    eapply interp_incl_tgt; [ | exact Hmut ].
-    unfold lower_dprog, with_results. apply incl_appl, incl_refl.
+    eapply dl_filter_no_bob_at. exact Hmut.
   Qed.
 
   (* (6) hence no terminating state of the source program holds that row -- by
@@ -1034,11 +1032,9 @@ Section Examples.
                           [DVString "eng"; DVString "bob"] |}).
   Proof.
     intros H. unfold dl_join, compile in H.
-    apply result_fact_inv in H; [ | apply lower_dprog_core_res_free ].
+    apply with_results_sound in H; [ | apply lower_dprog_core_res_free ].
     destruct H as [n [w [_ [_ [Hmut _]]]]].
-    eapply dl_join_no_eng_bob_at.
-    eapply interp_incl_tgt; [ | exact Hmut ].
-    unfold lower_dprog, with_results. apply incl_appl, incl_refl.
+    eapply dl_join_no_eng_bob_at. exact Hmut.
   Qed.
 
   (* (6) hence no terminating state of the source program reports bob in
@@ -1548,16 +1544,10 @@ Section Examples.
                         normal_fact.args := [DVInt 2; DVString "b"] |}).
   Proof.
     intros H. unfold dl_loop, compile in H.
-    apply result_fact_inv in H; [ | apply lower_dprog_core_res_free ].
+    apply with_results_sound in H; [ | apply lower_dprog_core_res_free ].
     destruct H as [n [w [_ [_ [Hmut _]]]]].
-    assert (Hmut' : program.interp dl_loop (fun _ => False)
-                      (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 1);
-                                      normal_fact.args :=
-                                        [w; DVInt 2; DVString "b"] |})).
-    { unfold dl_loop, compile. eapply interp_incl_tgt; [ | exact Hmut ].
-      unfold lower_dprog, with_results. apply incl_appl, incl_refl. }
-    destruct (dl_loop_mut1_nat _ _ _ Hmut') as [t Hw]. subst w.
-    apply dl_loop_mut1_inv in Hmut'. destruct Hmut' as [Hbad _]. discriminate.
+    destruct (dl_loop_mut1_nat _ _ _ Hmut) as [t Hw]. subst w.
+    apply dl_loop_mut1_inv in Hmut. destruct Hmut as [Hbad _]. discriminate.
   Qed.
 
   (* (6) hence no terminating state of the source program holds that row *)

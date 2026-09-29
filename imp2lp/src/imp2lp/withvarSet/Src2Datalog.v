@@ -157,13 +157,36 @@ Section WithMap.
 
 
 
+  (* Every fact on a timestamped relation carries a step number in its first
+     column.  The result rules conclude nothing on those relations, so this is
+     the first stage's [core_glob_nat] read through the wrapper *)
+  Lemma compile_glob_nat : forall (g : cfg) (r : global_rel) args,
+      well_typed_cfg g ->
+      program.interp (compile g) (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' r;
+                        normal_fact.args := args |}) ->
+      exists ts rest, args = DVNat ts :: rest.
+  Proof.
+    intros g r args Hwt Hd.
+    destruct (lower_cfg_dprog_wf _ Hwt) as [aux Hwf].
+    unfold compile, lower_dprog in Hd.
+    pose proof (interp_drop_extra _ _ _ _ (lower_dprog_core_res_free _ _)
+                  (result_rules_conclude_res _) Hd) as Hx.
+    cbn [fact_res_free normal_fact.rel] in Hx.
+    eapply core_glob_nat; [ exact Hwf | apply Hx; exact I ].
+  Qed.
+
   (* ===== The observable output =====
 
      The result relations hold the values the mutable variables have when the
      program stops, with no timestamp column: this is what a consumer of the
      compiled program reads, and it needs to know nothing about the encoding of
-     steps.  Both directions are corollaries of the timestamped theorems above,
-     since a run reaches [terminate] exactly at the step where it stops. *)
+     steps.  Both directions are corollaries of the timestamped theorems above:
+     a run reaches [terminate] exactly at the step where it stops, so each one
+     is [compile_sound] or [compile_complete] applied to the two facts the
+     result rule joins, glued together by [with_results_sound] and
+     [with_results_complete], which know nothing about this compiler beyond
+     [lower_dprog_core_res_free]. *)
 
   Theorem compile_result_sound :
     forall (g : cfg) (x : nat) (vs : list dvalue),
@@ -178,13 +201,12 @@ Section WithMap.
           In vs (lower_value v).
   Proof.
     intros g x vs Hwt Hd.
-    destruct (lower_cfg_dprog_wf _ Hwt) as [aux Hwf].
-    unfold compile in Hd.
-    apply (lower_dprog_res_sound _ aux _ _ _ Hwf) in Hd.
-    destruct Hd as [n [ts [Hn [Hlen [Hmut Hterm]]]]].
-    pose proof (lower_cfg_sound _ ts Hwt _ Hmut) as Hs1.
-    pose proof (lower_cfg_sound _ ts Hwt _ Hterm) as Hs2.
-    unfold lower_option_state in Hs1, Hs2.
+    apply with_results_sound in Hd; [ | apply lower_dprog_core_res_free ].
+    destruct Hd as [n [w [Hn [Hlen [Hmut Hterm]]]]].
+    destruct (compile_glob_nat _ _ _ Hwt Hterm) as [ts [rest Heq]].
+    injection Heq as Hw _. subst w.
+    pose proof (compile_sound g Hwt (mut_rel x) vs ts Hmut) as Hs1.
+    pose proof (compile_sound g Hwt terminate_rel [] ts Hterm) as Hs2.
     destruct (cfg_steps _ _ _) as [g_d | ] eqn:Hsteps; [ | contradiction ].
     assert (Hptr : g_d.(ptr) = None).
     { destruct Hs2 as [Hstr | Hptr].
@@ -218,7 +240,6 @@ Section WithMap.
   Proof.
     intros g. destruct g as [g_s g_d0]. cbn [sig_blks str_ptr].
     intros ts g_d x v vs Hwt Hsteps Hptr Hnth Hin.
-    destruct (lower_cfg_dprog_wf _ Hwt) as [aux Hwf].
     pose proof Hwt as Hwt'. unfold well_typed_cfg in Hwt'.
     cbn [sig_blks str_ptr] in Hwt'. destruct Hwt' as (Hsig & _ & _ & _).
     pose proof (cfg_steps_preservation _ _ _ _ Hwt Hsteps) as Hwt1.
@@ -230,18 +251,17 @@ Section WithMap.
     assert (Hwft : type_wf t).
     { unfold sig_wf in Hsig. rewrite Forall_forall in Hsig.
       apply Hsig. eapply nth_error_In. exact Hsigt. }
-    unfold compile. cbn [sig_blks str_ptr].
-    eapply lower_dprog_res_complete with
-      (aux := aux) (n := List.length (args_of_type t)) (ts := ts).
-    - exact Hwf.
-    - unfold arities_of.
+    eapply with_results_complete with
+      (n := List.length (args_of_type t)) (w := DVNat ts).
+    - apply lower_dprog_core_res_free.
+    - cbn [sig_blks str_ptr]. unfold arities_of.
       apply (map_nth_error (fun t => List.length (args_of_type t))).
       exact Hsigt.
     - eapply lower_value_length; eassumption.
-    - eapply lower_cfg_complete; [ exact Hsteps | exact Hwt | ].
+    - eapply compile_complete; [ exact Hwt | exact Hsteps | ].
       left. exists x, v, vs. split; [ exact Hnth | ].
       split; [ exact Hin | reflexivity ].
-    - eapply lower_cfg_complete; [ exact Hsteps | exact Hwt | ].
+    - eapply compile_complete; [ exact Hwt | exact Hsteps | ].
       right. cbn [ptr] in Hptr |- *. rewrite Hptr. reflexivity.
   Qed.
 End WithMap.

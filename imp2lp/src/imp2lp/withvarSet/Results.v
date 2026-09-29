@@ -431,41 +431,56 @@ Section WithContext'.
   (* ===== What the result relations hold =====
 
      [res_rel' x] holds the values of variable [x] at a step where the program
-     has terminated. *)
+     has terminated.  The two directions below are stated about [with_results]
+     on its own: it adds rules that conclude nothing but result facts, on top
+     of rules that mention no result relation at all, and that is all they need
+     to know about their input.  [lower_dprog_core_res_free] discharges it for
+     the first stage, so they compose with the timestamped theorems above (see
+     [compile_result_sound] and [compile_result_complete]). *)
 
-  Theorem lower_dprog_res_sound : forall var_ar aux pr x vs,
-      dprog_wf var_ar aux pr ->
-      program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False)
+  Lemma with_results_sound : forall var_ar rls x vs,
+      Forall rule_res_free rls ->
+      program.interp (tgt_program (with_results var_ar rls)) (fun _ => False)
         (fact.normal {| normal_fact.rel := res_rel' x; normal_fact.args := vs |}) ->
-      exists n ts,
+      exists n w,
         nth_error var_ar x = Some n /\
           List.length vs = n /\
-          dprog_impl pr ts (mk_fact (glob_rel (mut_rel x)) vs) /\
-          dprog_impl pr ts (mk_fact (glob_rel terminate_rel) []).
+          program.interp (tgt_program (with_results var_ar rls)) (fun _ => False)
+            (fact.normal {| normal_fact.rel := glob_rel' (mut_rel x);
+                            normal_fact.args := w :: vs |}) /\
+          program.interp (tgt_program (with_results var_ar rls)) (fun _ => False)
+            (fact.normal {| normal_fact.rel := glob_rel' terminate_rel;
+                            normal_fact.args := [w] |}).
   Proof.
-    intros var_ar aux pr x vs Hwf Hd.
-    apply result_fact_inv in Hd; [ | apply lower_dprog_core_res_free ].
+    intros var_ar rls x vs Hrls Hd.
+    apply result_fact_inv in Hd; [ | exact Hrls ].
     destruct Hd as [n [w [Hn [Hlen [Hmut Hterm]]]]].
-    pose proof (core_glob_nat _ _ _ _ _ Hwf Hterm) as [t [rest Heq]].
-    injection Heq as Hw Hrest. subst w.
-    exists n, t. split; [ exact Hn | ]. split; [ exact Hlen | ]. split.
-    - eapply lower_dprog_core_sound; [ exact Hwf | exact Hmut ].
-    - eapply lower_dprog_core_sound; [ exact Hwf | exact Hterm ].
+    exists n, w. split; [ exact Hn | ]. split; [ exact Hlen | ].
+    split; (eapply interp_incl_tgt; [ | eassumption ]);
+      unfold with_results; apply incl_appl, incl_refl.
   Qed.
 
-  Theorem lower_dprog_res_complete : forall var_ar aux pr x n vs ts,
-      dprog_wf var_ar aux pr ->
+  Lemma with_results_complete : forall var_ar rls x n w vs,
+      Forall rule_res_free rls ->
       nth_error var_ar x = Some n ->
       List.length vs = n ->
-      dprog_impl pr ts (mk_fact (glob_rel (mut_rel x)) vs) ->
-      dprog_impl pr ts (mk_fact (glob_rel terminate_rel) []) ->
-      program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False)
+      program.interp (tgt_program (with_results var_ar rls)) (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' (mut_rel x);
+                        normal_fact.args := w :: vs |}) ->
+      program.interp (tgt_program (with_results var_ar rls)) (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' terminate_rel;
+                        normal_fact.args := [w] |}) ->
+      program.interp (tgt_program (with_results var_ar rls)) (fun _ => False)
         (fact.normal {| normal_fact.rel := res_rel' x; normal_fact.args := vs |}).
   Proof.
-    intros var_ar aux pr x n vs ts Hwf Hn Hlen Hmut Hterm.
-    eapply result_fact_intro with (n := n) (w := DVNat ts);
-      [ exact Hn | exact Hlen | | ].
-    - eapply lower_dprog_core_complete; [ exact Hwf | exact Hmut ].
-    - eapply lower_dprog_core_complete; [ exact Hwf | exact Hterm ].
+    intros var_ar rls x n w vs Hrls Hn Hlen Hmut Hterm.
+    eapply result_fact_intro; [ exact Hn | exact Hlen | | ].
+    - pose proof (interp_drop_extra rls (result_rules var_ar) _ _ Hrls
+                    (result_rules_conclude_res var_ar) Hmut) as Hx.
+      cbn [fact_res_free normal_fact.rel] in Hx. apply Hx. exact I.
+    - pose proof (interp_drop_extra rls (result_rules var_ar) _ _ Hrls
+                    (result_rules_conclude_res var_ar) Hterm) as Hx.
+      cbn [fact_res_free normal_fact.rel] in Hx. apply Hx. exact I.
   Qed.
+
 End WithContext'.
