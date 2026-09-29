@@ -11,7 +11,10 @@ Import ListNotations.
    values a source variable took at each step rather than its final value.
    Relations are the IR's global relations (the store, the program counter and
    termination), and the auxiliary relations of a compiled module, tagged by the
-   block and the slot they belong to.
+   block and the slot they belong to.  One kind carries no timestamp: the result
+   relations, which hold a variable's value once the run has stopped.  The
+   predicates at the end of this file say which rules and facts mention them,
+   and [ResRules] adds the rules that fill them.
 
    Like SrcLang and Intermediate, this file defines a language and instantiates
    the Datalog framework for it, together with the basic facts about that

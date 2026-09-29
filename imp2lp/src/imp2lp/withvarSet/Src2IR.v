@@ -8,9 +8,9 @@ Import ListNotations.
 
 (* Compiler from the CFG source language to the structured Datalog IR.
 
-   Definitions and correctness criteria only; no proofs yet.  The criteria are
-   stated as [Prop]-valued definitions so that Rocq type-checks them without
-   requiring a proof. *)
+   The correctness criteria are stated as [Prop]-valued definitions, so that
+   Rocq type-checks them before anything is proved about them; [lower_cfg_sound]
+   and [lower_cfg_complete], at the end of this file, are the proofs. *)
 
 Definition mk_clause (R : rel) (args : list expr) : clause :=
   {| clause.rel := R; clause.args := args |}.

@@ -8,11 +8,9 @@ From coqutil Require Map.SortedListString.
 Import ListNotations.
 
 (* Composition of the compiler's stages: from the CFG source language to plain
-   Datalog with result relations.  This is the only file that depends on all of
-   them -- [Src2IR] and [IR2Datalog] between them make the timestamped program,
-   and [ResRules] wraps that output in the rules collecting the results -- and
-   the only one that states a criterion about the source semantics and the
-   emitted Datalog at once. *)
+   Datalog with result relations. [Src2IR] and [IR2Datalog] make the
+   timestamped Datalog program, and [ResRules] wraps that output in the rules
+   collecting the results upon termination. *)
 
 (* The arity of each mutable variable's relation, read off the source signature *)
 Definition arities_of (g_sig : list type) : list nat :=
@@ -24,15 +22,16 @@ Section WithMap.
   Context {tenv : map.map String.string type} {tenv_ok : map.ok tenv}.
   Context {venv : map.map String.string Value.value} {venv_ok : map.ok venv}.
 
-  (* the whole of phase two: lower the IR, then collect the results *)
+  (* the whole of the Datalog side: lower the IR, then collect the results *)
   Definition lower_dprog (var_ar : list nat) (pr : dprog) : list rule :=
     with_results var_ar (lower_dprog_core var_ar pr).
 
   Definition compile (g : cfg) : program :=
     tgt_program (lower_dprog (arities_of g.(sig_blks).(sig)) (lower_cfg g.(sig_blks).(sig) g)).
 
-  (* Phase 1 produces a well-formed IR program, so that phase 2's criteria apply
-     to it.  The witness is the assembled family of auxiliary-relation arities. *)
+  (* The first stage produces a well-formed IR program, so that the criteria of
+     the stages after it apply.  The witness is the assembled family of
+     auxiliary-relation arities. *)
   Lemma lower_cfg_dprog_wf :
     forall (g : cfg),
       well_typed_cfg g ->

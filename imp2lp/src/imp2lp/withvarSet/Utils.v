@@ -2,7 +2,7 @@ From Stdlib Require Import List Arith.PeanoNat.
 
 Import ListNotations.
 
-(* Utilities shared by the two compiler phases *)
+(* Utilities shared by the compiler's stages *)
 
 (* Apply [f] to each element of a list together with its index, concatenating
    the results; [apply_with_idx] starts the indices at 0. *)

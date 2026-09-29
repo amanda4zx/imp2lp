@@ -9,7 +9,12 @@ Import ListNotations.
    timestamp column, and the rules of a block are guarded by "this block is
    active at time t".
 
-   Definitions and correctness criteria only; no proofs yet. *)
+   Everything this stage emits is timestamped: a relation records what a source
+   variable held at each step rather than its final value, and no rule mentions
+   a result relation ([lower_dprog_core_res_free] below).  [ResRules] wraps that
+   output in the rules that collect the final values, and [Src2Datalog] composes
+   the two -- which is why the program built here is the *core* one
+   ([lower_dprog_core]), not the one the compiler ships. *)
 
 
 Section WithContext'.
