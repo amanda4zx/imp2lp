@@ -26,14 +26,21 @@ Import ListNotations.
      (6) the corresponding record is not in the output of the source program,
          obtained from (5) by the matching completeness theorem.
 
-   Which theorem matches depends on the fact.  The compiler's last stage adds a
-   result relation [resx] for each mutable variable [x], holding its value once
-   the run has terminated and carrying no timestamp; facts on those relations
-   cross by [compile_result_sound] and [compile_result_complete], which speak
-   of a terminating run.  Facts about one particular step stay on the
-   timestamped relations and cross by [compile_sound] and [compile_complete],
-   which relate time [t] to the state after [t] steps.  Each example below says
-   which it uses and why.
+   The compiler's last stage adds a result relation [resx] for each mutable
+   variable [x], holding its value once the run has terminated and carrying no
+   timestamp.  All six steps below are about those relations, so (4) and (6)
+   are [compile_result_sound] and [compile_result_complete]: each example says
+   that some record is, or is not, in a variable's final value, without fixing
+   how many steps the run takes.  The timestamped pair [compile_sound] and
+   [compile_complete] relates time [t] to the state after [t] steps, and stays
+   the right tool for facts about one particular step; example 3 shows it at
+   work on two of those.
+
+   Refuting a result fact means refuting it at every time, which the three
+   examples reach in three different ways: example 1's guard rejects the row
+   whatever the timestamp, example 2 needs to know what the two joined tables
+   hold, and example 3 needs the loop invariant on its set.  The last two are
+   proved by induction on the timestamp.
 
    So each example transfers a positive and a negative fact across the compiler
    in the two directions the theorems provide, with the source semantics never
@@ -118,6 +125,27 @@ Section Examples.
     eapply TargetLang.Forall2_interp_det; [ exact Hargs | exact Hvs ].
   Qed.
 
+  (* a hypothesis clause pins down the whole fact it matched: the relation
+     comes from the clause, the arguments from the context *)
+  Lemma dl_hyp : forall (ctx : context') c nf vs,
+      clause.interp ctx c nf ->
+      Forall2 (expr.interp ctx) (clause.args c) vs ->
+      nf = {| normal_fact.rel := clause.rel c; normal_fact.args := vs |}.
+  Proof.
+    intros ctx c nf vs Hc Hvs.
+    pose proof (clause_args_det _ _ _ _ Hc Hvs) as Hargs.
+    destruct Hc as [Hrel _]. destruct nf as [r a].
+    cbn [clause.rel normal_fact.rel normal_fact.args] in *.
+    subst. reflexivity.
+  Qed.
+
+  (* the value a fact rule's literal argument interprets to *)
+  Ltac dl_lit H :=
+    let vs := fresh "vs" in let Hvs := fresh "Hvs" in let Hfn := fresh "Hfn" in
+    apply interp_app_inv' in H;
+    destruct H as [vs [Hvs Hfn]];
+    inversion Hvs; subst; cbn in Hfn; injection Hfn as <-.
+
   (* refuting a rule whose conclusion is on the wrong relation; [Hrel0] is the
      equation between the rule's conclusion relation and the fact's *)
   Ltac rel_contra H :=
@@ -145,6 +173,38 @@ Section Examples.
     cbv in Hin;
     repeat (first [ contradiction Hin
                   | (destruct Hin as [ <- | Hin ]; [ try (dl_kill Hi) | ]) ]).
+
+  (* one rule application, backwards: [H] is a derivation of a normal fact, and
+     the tactic replaces it by the interpretation of a compiled rule that could
+     have concluded it, leaving one goal per rule whose conclusion is on the
+     right relation.  In each goal [ctx] is that rule's context, [Hargs] its
+     conclusion's arguments, [Hh] its hypothesis clauses and [Hall] the
+     derivations of the facts they matched *)
+  Ltac dl_back H ctx Hargs Hh Hall :=
+    let rl := fresh "rl" in let l := fresh "l" in
+    let Hin := fresh "Hin" in let Hi := fresh "Hi" in
+    let fs := fresh "fs" in let Hc := fresh "Hc" in
+    let Hl := fresh "Hl" in let Hrel := fresh "Hrel" in
+    apply dl_invert in H;
+    destruct H as [ [] | [rl [l [Hin [Hi Hall]]]] ];
+    dl_rules Hin Hi;
+    apply rule_impl_interp_inv in Hi;
+    destruct Hi as [ctx [fs [Hc [Hh Hl]]]];
+    destruct Hc as [Hrel Hargs];
+    cbn [clause.rel clause.args normal_fact.rel normal_fact.args] in Hrel, Hargs;
+    rewrite Hl in Hall; rewrite Forall_map in Hall.
+
+  (* a rule whose conclusion starts at time [0] cannot have concluded a fact at
+     a successor time, and vice versa *)
+  Ltac dl_not_init Hargs :=
+    let Hz := fresh "Hz" in
+    inversion Hargs as [ | ? ? ? ? Hz _ ]; subst;
+    apply interp_zero in Hz; discriminate Hz.
+
+  Ltac dl_not_step Hargs :=
+    let Ht := fresh "Ht" in let n := fresh "n" in let Hn := fresh "Hn" in
+    inversion Hargs as [ | ? ? ? ? Ht _ ]; subst;
+    apply interp_one_plus in Ht; destruct Ht as [n [Hn _]]; discriminate Hn.
 
   Ltac wt := repeat (cbn; first [ reflexivity
                                 | lia
@@ -742,43 +802,259 @@ Section Examples.
     eapply compile_result_sound; [ apply ex_join_wt | exact dl_join_has_pair ].
   Qed.
 
-  (* (5) a record *not* in the output of the Datalog program: nothing is in the
-         report before the block has run, because the only rule concluding
-         [mut2] concludes it at a successor time.  This one is a statement
-         about a particular step, so it stays at the timestamped level: ruling
-         a row out of the *result* relation would mean ruling it out at every
-         terminating time, which needs an invariant rather than one inversion *)
+  (* (5) a record *not* in the output of the Datalog program.  Unlike example
+         1, refuting this one needs to know what the two tables hold, so the
+         proof first shows that block 0 copies them through unchanged, by
+         induction on the timestamp, and only then refutes the key test *)
 
-  Lemma dl_join_no_report_at_0 :
+  (* block 0 assigns the employee table to itself, so its rows never change *)
+  Lemma dl_join_mut0_back : forall t a b,
+      program.interp dl_join (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 0);
+                        normal_fact.args := [DVNat (S t); a; b] |}) ->
+      program.interp dl_join (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 0);
+                        normal_fact.args := [DVNat t; a; b] |}).
+  Proof.
+    intros t a b H.
+    dl_back H ctx1 Hargs1 Hh1 Hall1.
+    - (* amy's initial row is at time 0 *) dl_not_init Hargs1.
+    - (* and so is bob's *) dl_not_init Hargs1.
+    - (* mut0(t+1, V0, V1) :- aux 0 0 0(t, V0, V1), blk0(t) *)
+      inversion Hargs1 as [ | ? ? ? ? Ht Hq ]; subst.
+      inversion Hq as [ | ? ? ? ? Ha Hq' ]; subst.
+      inversion Hq' as [ | ? ? ? ? Hb _ ]; subst.
+      apply interp_one_plus in Ht. destruct Ht as [n [Hn Ht]]. injection Hn as <-.
+      inversion Hh1 as [ | ? nfA ? fsA HcA _ ]; subst.
+      apply (dl_hyp _ _ _ [DVNat t; a; b]) in HcA;
+        [ | repeat apply Forall2_cons; try apply Forall2_nil; assumption ].
+      cbn [clause.rel] in HcA. subst nfA.
+      pose proof (Forall_inv Hall1) as HdA.
+      (* aux 0 0 0(t, did, name) :- mut0(t, did, name) *)
+      dl_back HdA ctx2 Hargs2 Hh2 Hall2.
+      inversion Hargs2 as [ | ? ? ? ? Ht2 Hq2 ]; subst.
+      inversion Hq2 as [ | ? ? ? ? Ha2 Hq2' ]; subst.
+      inversion Hq2' as [ | ? ? ? ? Hb2 _ ]; subst.
+      inversion Hh2 as [ | ? nfB ? fsB HcB _ ]; subst.
+      apply (dl_hyp _ _ _ [DVNat t; a; b]) in HcB;
+        [ | repeat apply Forall2_cons; try apply Forall2_nil; assumption ].
+      cbn [clause.rel] in HcB. subst nfB.
+      exact (Forall_inv Hall2).
+  Qed.
+
+  Lemma dl_join_mut0_at_0 : forall a b,
+      program.interp dl_join (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 0);
+                        normal_fact.args := [DVNat 0; a; b] |}) ->
+      (a = DVInt 1 /\ b = DVString "amy") \/ (a = DVInt 2 /\ b = DVString "bob").
+  Proof.
+    intros a b H.
+    dl_back H ctx1 Hargs1 Hh1 Hall1.
+    - (* amy's initial row *)
+      inversion Hargs1 as [ | ? ? ? ? Ht Hq ]; subst.
+      inversion Hq as [ | ? ? ? ? Ha Hq' ]; subst.
+      inversion Hq' as [ | ? ? ? ? Hb _ ]; subst.
+      dl_lit Ha. dl_lit Hb. left. split; reflexivity.
+    - (* bob's initial row *)
+      inversion Hargs1 as [ | ? ? ? ? Ht Hq ]; subst.
+      inversion Hq as [ | ? ? ? ? Ha Hq' ]; subst.
+      inversion Hq' as [ | ? ? ? ? Hb _ ]; subst.
+      dl_lit Ha. dl_lit Hb. right. split; reflexivity.
+    - (* the store update concludes at a successor time *) dl_not_step Hargs1.
+  Qed.
+
+  (* so the employee table never holds anything else, at any time *)
+  Lemma dl_join_mut0_inv : forall t a b,
+      program.interp dl_join (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 0);
+                        normal_fact.args := [DVNat t; a; b] |}) ->
+      (a = DVInt 1 /\ b = DVString "amy") \/ (a = DVInt 2 /\ b = DVString "bob").
+  Proof.
+    induction t; intros a b H.
+    - apply dl_join_mut0_at_0, H.
+    - apply IHt, dl_join_mut0_back, H.
+  Qed.
+
+  (* the same for the department table *)
+  Lemma dl_join_mut1_back : forall t a b,
+      program.interp dl_join (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 1);
+                        normal_fact.args := [DVNat (S t); a; b] |}) ->
+      program.interp dl_join (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 1);
+                        normal_fact.args := [DVNat t; a; b] |}).
+  Proof.
+    intros t a b H.
+    dl_back H ctx1 Hargs1 Hh1 Hall1.
+    - (* the initial department is at time 0 *) dl_not_init Hargs1.
+    - (* mut1(t+1, V0, V1) :- aux 0 1 0(t, V0, V1), blk0(t) *)
+      inversion Hargs1 as [ | ? ? ? ? Ht Hq ]; subst.
+      inversion Hq as [ | ? ? ? ? Ha Hq' ]; subst.
+      inversion Hq' as [ | ? ? ? ? Hb _ ]; subst.
+      apply interp_one_plus in Ht. destruct Ht as [n [Hn Ht]]. injection Hn as <-.
+      inversion Hh1 as [ | ? nfA ? fsA HcA _ ]; subst.
+      apply (dl_hyp _ _ _ [DVNat t; a; b]) in HcA;
+        [ | repeat apply Forall2_cons; try apply Forall2_nil; assumption ].
+      cbn [clause.rel] in HcA. subst nfA.
+      pose proof (Forall_inv Hall1) as HdA.
+      (* aux 0 1 0(t, did, dname) :- mut1(t, did, dname) *)
+      dl_back HdA ctx2 Hargs2 Hh2 Hall2.
+      inversion Hargs2 as [ | ? ? ? ? Ht2 Hq2 ]; subst.
+      inversion Hq2 as [ | ? ? ? ? Ha2 Hq2' ]; subst.
+      inversion Hq2' as [ | ? ? ? ? Hb2 _ ]; subst.
+      inversion Hh2 as [ | ? nfB ? fsB HcB _ ]; subst.
+      apply (dl_hyp _ _ _ [DVNat t; a; b]) in HcB;
+        [ | repeat apply Forall2_cons; try apply Forall2_nil; assumption ].
+      cbn [clause.rel] in HcB. subst nfB.
+      exact (Forall_inv Hall2).
+  Qed.
+
+  Lemma dl_join_mut1_at_0 : forall a b,
+      program.interp dl_join (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 1);
+                        normal_fact.args := [DVNat 0; a; b] |}) ->
+      a = DVInt 1 /\ b = DVString "eng".
+  Proof.
+    intros a b H.
+    dl_back H ctx1 Hargs1 Hh1 Hall1.
+    - inversion Hargs1 as [ | ? ? ? ? Ht Hq ]; subst.
+      inversion Hq as [ | ? ? ? ? Ha Hq' ]; subst.
+      inversion Hq' as [ | ? ? ? ? Hb _ ]; subst.
+      dl_lit Ha. dl_lit Hb. split; reflexivity.
+    - dl_not_step Hargs1.
+  Qed.
+
+  Lemma dl_join_mut1_inv : forall t a b,
+      program.interp dl_join (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 1);
+                        normal_fact.args := [DVNat t; a; b] |}) ->
+      a = DVInt 1 /\ b = DVString "eng".
+  Proof.
+    induction t; intros a b H.
+    - apply dl_join_mut1_at_0, H.
+    - apply IHt, dl_join_mut1_back, H.
+  Qed.
+
+  (* so the join can never pair bob with engineering: his department is 2 and
+     engineering is 1, and the key test rejects the pair at every time *)
+  Lemma dl_join_no_eng_bob_at : forall w,
     ~ program.interp dl_join (fun _ => False)
         (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 2);
                         normal_fact.args :=
-                          [DVNat 0; DVString "eng"; DVString "amy"] |}).
+                          w :: [DVString "eng"; DVString "bob"] |}).
   Proof.
-    intros H1.
-    apply dl_invert in H1. destruct H1 as [ [] | [rl1 [l1 [Hin1 [Hi1 Hall1]]]] ].
-    dl_rules Hin1 Hi1.
-    apply rule_impl_interp_inv in Hi1.
-    destruct Hi1 as [ctx1 [fs1 [Hc1 [Hh1 Hl1]]]].
-    destruct Hc1 as [Hrel1 Hargs1].
-    cbn [clause.rel clause.args normal_fact.rel normal_fact.args] in Hrel1, Hargs1.
-    inversion Hargs1 as [ | ? ? ? ? Ht1 _ ]; subst.
-    apply interp_one_plus in Ht1. destruct Ht1 as [n1 [Hn1 _]]. discriminate Hn1.
+    intros w H.
+    (* mut2(t+1, V0, V1) :- aux 0 2 0(t, V0, V1), blk0(t) *)
+    dl_back H ctx1 Hargs1 Hh1 Hall1.
+    inversion Hargs1 as [ | ? ? ? ? Ht1 Hq1 ]; subst.
+    inversion Hq1 as [ | ? ? ? ? Hd1 Hq1' ]; subst.
+    inversion Hq1' as [ | ? ? ? ? Hp1 _ ]; subst.
+    apply interp_one_plus in Ht1. destruct Ht1 as [n [Hn Ht1]]. subst w.
+    inversion Hh1 as [ | ? nfA ? fsA HcA _ ]; subst.
+    apply (dl_hyp _ _ _ [DVNat n; DVString "eng"; DVString "bob"]) in HcA;
+      [ | repeat apply Forall2_cons; try apply Forall2_nil; assumption ].
+    cbn [clause.rel] in HcA. subst nfA.
+    pose proof (Forall_inv Hall1) as HdA.
+    (* the join rule: the two operands and the key test *)
+    dl_back HdA ctx2 Hargs2 Hh2 Hall2.
+    inversion Hargs2 as [ | ? ? ? ? Ht2 Hq2 ]; subst.
+    inversion Hq2 as [ | ? ? ? ? Hdn2 Hq2' ]; subst.
+    inversion Hq2' as [ | ? ? ? ? Hpn2 _ ]; subst.
+    inversion Hh2 as [ | ? nfP ? fsP HcP Hh2' ]; subst.
+    inversion Hh2' as [ | ? nfD ? fsD HcD Hh2'' ]; subst.
+    inversion Hh2'' as [ | ? nfG ? fsG HcG _ ]; subst.
+    pose proof (Forall_inv Hall2) as HdP.
+    pose proof (Forall_inv (Forall_inv_tail Hall2)) as HdD.
+    pose proof (Forall_inv (Forall_inv_tail (Forall_inv_tail Hall2))) as HdG.
+    (* the employee operand reads a row whose name is bob *)
+    destruct HcP as [HrelP HargsP]. destruct nfP as [relP argsP].
+    cbn [clause.rel clause.args normal_fact.rel normal_fact.args] in HrelP, HargsP.
+    subst relP.
+    inversion HargsP as [ | ? vtP ? ? HtP HqP ]; subst.
+    inversion HqP as [ | ? pd ? ? HpdP HqP' ]; subst.
+    inversion HqP' as [ | ? pn ? ? HpnP _ ]; subst.
+    assert (vtP = DVNat n) by (eapply expr.interp_det; eassumption). subst vtP.
+    assert (pn = DVString "bob") by (eapply expr.interp_det; eassumption).
+    subst pn.
+    (* aux 0 2 2(t, did, name) :- mut0(t, did, name), so bob's did is 2 *)
+    dl_back HdP ctx3 Hargs3 Hh3 Hall3.
+    inversion Hargs3 as [ | ? ? ? ? Ht3 Hq3 ]; subst.
+    inversion Hq3 as [ | ? ? ? ? Ha3 Hq3' ]; subst.
+    inversion Hq3' as [ | ? ? ? ? Hb3 _ ]; subst.
+    inversion Hh3 as [ | ? nfM ? fsM HcM _ ]; subst.
+    apply (dl_hyp _ _ _ [DVNat n; pd; DVString "bob"]) in HcM;
+      [ | repeat apply Forall2_cons; try apply Forall2_nil; assumption ].
+    cbn [clause.rel] in HcM. subst nfM.
+    pose proof (dl_join_mut0_inv _ _ _ (Forall_inv Hall3)) as Hpd.
+    destruct Hpd as [ [_ Hbad] | [Hpd _] ]; [ discriminate Hbad | subst pd ].
+    (* the department operand reads a row named engineering *)
+    destruct HcD as [HrelD HargsD]. destruct nfD as [relD argsD].
+    cbn [clause.rel clause.args normal_fact.rel normal_fact.args] in HrelD, HargsD.
+    subst relD.
+    inversion HargsD as [ | ? vtD ? ? HtD HqD ]; subst.
+    inversion HqD as [ | ? dd ? ? HddD HqD' ]; subst.
+    inversion HqD' as [ | ? dn ? ? HdnD _ ]; subst.
+    assert (vtD = DVNat n) by (eapply expr.interp_det; eassumption). subst vtD.
+    assert (dn = DVString "eng") by (eapply expr.interp_det; eassumption).
+    subst dn.
+    (* aux 0 2 4(t, did, dname) :- mut1(t, did, dname), so engineering is 1 *)
+    dl_back HdD ctx4 Hargs4 Hh4 Hall4.
+    inversion Hargs4 as [ | ? ? ? ? Ht4 Hq4 ]; subst.
+    inversion Hq4 as [ | ? ? ? ? Ha4 Hq4' ]; subst.
+    inversion Hq4' as [ | ? ? ? ? Hb4 _ ]; subst.
+    inversion Hh4 as [ | ? nfN ? fsN HcN _ ]; subst.
+    apply (dl_hyp _ _ _ [DVNat n; dd; DVString "eng"]) in HcN;
+      [ | repeat apply Forall2_cons; try apply Forall2_nil; assumption ].
+    cbn [clause.rel] in HcN. subst nfN.
+    pose proof (dl_join_mut1_inv _ _ _ (Forall_inv Hall4)) as Hdd.
+    destruct Hdd as [Hdd _]. subst dd.
+    (* so the key test would have to make [2 = 1] true *)
+    destruct HcG as [HrelG HargsG]. destruct nfG as [relG argsG].
+    cbn [clause.rel clause.args normal_fact.rel normal_fact.args] in HrelG, HargsG.
+    subst relG.
+    inversion HargsG as [ | ? vtG ? ? HtG HqG ]; subst.
+    inversion HqG as [ | ? vg ? ? HvG _ ]; subst.
+    dl_back HdG ctx5 Hargs5 Hh5 Hall5.
+    inversion Hargs5 as [ | ? ? ? ? Ht5 Hq5 ]; subst.
+    inversion Hq5 as [ | ? ? ? ? Htrue _ ]; subst.
+    apply interp_blit in Htrue. subst vg.
+    apply interp_app_inv' in HvG. destruct HvG as [vs [Hvs Hfn]].
+    inversion Hvs as [ | ? v1 ? ? Hv1 Hvs' ]; subst.
+    inversion Hvs' as [ | ? v2 ? ? Hv2 Hvs'' ]; subst.
+    inversion Hvs''; subst.
+    assert (v1 = DVInt 2) by (eapply expr.interp_det; eassumption). subst v1.
+    assert (v2 = DVInt 1) by (eapply expr.interp_det; eassumption). subst v2.
+    cbn in Hfn. discriminate Hfn.
   Qed.
 
-  (* (6) hence the source program's report table is empty at that point *)
-
-  Corollary src_join_no_report_at_0 :
-    forall g_d v,
-      cfg_steps (venv := venv_ex) ex_join.(sig_blks) ex_join.(str_ptr) 0
-      = Some g_d ->
-      nth_error g_d.(str) 2 = Some v ->
-      ~ In [DVString "eng"; DVString "amy"] (lower_value v).
+  Lemma dl_join_no_eng_bob :
+    ~ program.interp dl_join (fun _ => False)
+        (fact.normal {| normal_fact.rel := res_rel' 2;
+                        normal_fact.args :=
+                          [DVString "eng"; DVString "bob"] |}).
   Proof.
-    intros g_d v Hsteps Hnth Hin.
-    apply dl_join_no_report_at_0.
-    eapply compile_complete; [ apply ex_join_wt | exact Hsteps | ].
-    left. exists 2, v, [DVString "eng"; DVString "amy"]. auto.
+    intros H. unfold dl_join, compile in H.
+    apply result_fact_inv in H; [ | apply lower_dprog_core_res_free ].
+    destruct H as [n [w [_ [_ [Hmut _]]]]].
+    eapply dl_join_no_eng_bob_at.
+    eapply interp_incl_tgt; [ | exact Hmut ].
+    unfold lower_dprog, with_results. apply incl_appl, incl_refl.
+  Qed.
+
+  (* (6) hence no terminating state of the source program reports bob in
+         engineering *)
+
+  Corollary src_join_no_eng_bob :
+    forall ts g_d v,
+      cfg_steps (venv := venv_ex) ex_join.(sig_blks) ex_join.(str_ptr) ts
+      = Some g_d ->
+      g_d.(ptr) = None ->
+      nth_error g_d.(str) 2 = Some v ->
+      ~ In [DVString "eng"; DVString "bob"] (lower_value v).
+  Proof.
+    intros ts g_d v Hsteps Hptr Hnth Hin.
+    apply dl_join_no_eng_bob.
+    eapply compile_result_complete; try eassumption. apply ex_join_wt.
   Qed.
 
   (* ================================================================= *)
@@ -1176,10 +1452,133 @@ Section Examples.
     eapply compile_result_sound; [ apply ex_loop_wt | exact dl_loop_has_row ].
   Qed.
 
-  (* (5) a record *not* in the output of the Datalog program: the program has
-         not terminated after one step, because terminating needs control to
-         have reached block 1, which cannot happen at time 0.  Being a
-         statement about one step, this one is timestamped *)
+  (* (5) a record *not* in the output of the Datalog program: whatever the run
+         does, the set only ever holds the one inserted row, so no other row
+         can reach the result relation *)
+
+  (* the loop invariant: the set never holds anything but the inserted row.
+     Block 0 either inserts that row or copies the set through, and block 1
+     copies it through, so induction on the timestamp suffices *)
+  Lemma dl_loop_mut1_inv : forall t a b,
+      program.interp dl_loop (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 1);
+                        normal_fact.args := [DVNat t; a; b] |}) ->
+      a = DVInt 1 /\ b = DVString "a".
+  Proof.
+    induction t; intros a b H.
+    - (* the set starts empty, so nothing concludes [mut1] at time 0 *)
+      dl_back H ctx1 Hargs1 Hh1 Hall1; dl_not_step Hargs1.
+    - dl_back H ctx1 Hargs1 Hh1 Hall1.
+      + (* mut1(t+1, V0, V1) :- aux 0 1 0(t, V0, V1), blk0(t) *)
+        inversion Hargs1 as [ | ? ? ? ? Ht1 Hq1 ]; subst.
+        inversion Hq1 as [ | ? ? ? ? Ha1 Hq1' ]; subst.
+        inversion Hq1' as [ | ? ? ? ? Hb1 _ ]; subst.
+        apply interp_one_plus in Ht1. destruct Ht1 as [n [Hn Ht1]].
+        injection Hn as <-.
+        inversion Hh1 as [ | ? nfA ? fsA HcA _ ]; subst.
+        apply (dl_hyp _ _ _ [DVNat t; a; b]) in HcA;
+          [ | repeat apply Forall2_cons; try apply Forall2_nil; assumption ].
+        cbn [clause.rel] in HcA. subst nfA.
+        pose proof (Forall_inv Hall1) as HdA.
+        dl_back HdA ctx2 Hargs2 Hh2 Hall2.
+        * (* the inserted row is a fact rule *)
+          inversion Hargs2 as [ | ? ? ? ? Ht2 Hq2 ]; subst.
+          inversion Hq2 as [ | ? ? ? ? Ha2 Hq2' ]; subst.
+          inversion Hq2' as [ | ? ? ? ? Hb2 _ ]; subst.
+          dl_lit Ha2. dl_lit Hb2. split; reflexivity.
+        * (* the old rows come from the set one step earlier *)
+          inversion Hargs2 as [ | ? ? ? ? Ht2 Hq2 ]; subst.
+          inversion Hq2 as [ | ? ? ? ? Ha2 Hq2' ]; subst.
+          inversion Hq2' as [ | ? ? ? ? Hb2 _ ]; subst.
+          inversion Hh2 as [ | ? nfB ? fsB HcB _ ]; subst.
+          apply (dl_hyp _ _ _ [DVNat t; a; b]) in HcB;
+            [ | repeat apply Forall2_cons; try apply Forall2_nil; assumption ].
+          cbn [clause.rel] in HcB. subst nfB.
+          pose proof (Forall_inv Hall2) as HdB.
+          dl_back HdB ctx3 Hargs3 Hh3 Hall3.
+          inversion Hargs3 as [ | ? ? ? ? Ht3 Hq3 ]; subst.
+          inversion Hq3 as [ | ? ? ? ? Ha3 Hq3' ]; subst.
+          inversion Hq3' as [ | ? ? ? ? Hb3 _ ]; subst.
+          inversion Hh3 as [ | ? nfC ? fsC HcC _ ]; subst.
+          apply (dl_hyp _ _ _ [DVNat t; a; b]) in HcC;
+            [ | repeat apply Forall2_cons; try apply Forall2_nil; assumption ].
+          cbn [clause.rel] in HcC. subst nfC.
+          exact (IHt _ _ (Forall_inv Hall3)).
+      + (* mut1(t+1, V0, V1) :- aux 1 1 0(t, V0, V1), blk1(t) *)
+        inversion Hargs1 as [ | ? ? ? ? Ht1 Hq1 ]; subst.
+        inversion Hq1 as [ | ? ? ? ? Ha1 Hq1' ]; subst.
+        inversion Hq1' as [ | ? ? ? ? Hb1 _ ]; subst.
+        apply interp_one_plus in Ht1. destruct Ht1 as [n [Hn Ht1]].
+        injection Hn as <-.
+        inversion Hh1 as [ | ? nfA ? fsA HcA _ ]; subst.
+        apply (dl_hyp _ _ _ [DVNat t; a; b]) in HcA;
+          [ | repeat apply Forall2_cons; try apply Forall2_nil; assumption ].
+        cbn [clause.rel] in HcA. subst nfA.
+        pose proof (Forall_inv Hall1) as HdA.
+        (* aux 1 1 0(t, age, name) :- mut1(t, age, name) *)
+        dl_back HdA ctx2 Hargs2 Hh2 Hall2.
+        inversion Hargs2 as [ | ? ? ? ? Ht2 Hq2 ]; subst.
+        inversion Hq2 as [ | ? ? ? ? Ha2 Hq2' ]; subst.
+        inversion Hq2' as [ | ? ? ? ? Hb2 _ ]; subst.
+        inversion Hh2 as [ | ? nfB ? fsB HcB _ ]; subst.
+        apply (dl_hyp _ _ _ [DVNat t; a; b]) in HcB;
+          [ | repeat apply Forall2_cons; try apply Forall2_nil; assumption ].
+        cbn [clause.rel] in HcB. subst nfB.
+        exact (IHt _ _ (Forall_inv Hall2)).
+  Qed.
+
+  (* [result_fact_inv] hands back an arbitrary [dvalue] for the timestamp; both
+     rules concluding [mut1] put a successor there, so it is a number *)
+  Lemma dl_loop_mut1_nat : forall w a b,
+      program.interp dl_loop (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 1);
+                        normal_fact.args := [w; a; b] |}) ->
+      exists t, w = DVNat t.
+  Proof.
+    intros w a b H.
+    dl_back H ctx1 Hargs1 Hh1 Hall1;
+      inversion Hargs1 as [ | ? ? ? ? Ht1 _ ]; subst;
+      apply interp_one_plus in Ht1; destruct Ht1 as [n [Hn _]]; subst w;
+      eexists; reflexivity.
+  Qed.
+
+  Lemma dl_loop_no_other_row :
+    ~ program.interp dl_loop (fun _ => False)
+        (fact.normal {| normal_fact.rel := res_rel' 1;
+                        normal_fact.args := [DVInt 2; DVString "b"] |}).
+  Proof.
+    intros H. unfold dl_loop, compile in H.
+    apply result_fact_inv in H; [ | apply lower_dprog_core_res_free ].
+    destruct H as [n [w [_ [_ [Hmut _]]]]].
+    assert (Hmut' : program.interp dl_loop (fun _ => False)
+                      (fact.normal {| normal_fact.rel := glob_rel' (mut_rel 1);
+                                      normal_fact.args :=
+                                        [w; DVInt 2; DVString "b"] |})).
+    { unfold dl_loop, compile. eapply interp_incl_tgt; [ | exact Hmut ].
+      unfold lower_dprog, with_results. apply incl_appl, incl_refl. }
+    destruct (dl_loop_mut1_nat _ _ _ Hmut') as [t Hw]. subst w.
+    apply dl_loop_mut1_inv in Hmut'. destruct Hmut' as [Hbad _]. discriminate.
+  Qed.
+
+  (* (6) hence no terminating state of the source program holds that row *)
+
+  Corollary src_loop_no_other_row :
+    forall ts g_d v,
+      cfg_steps (venv := venv_ex) ex_loop.(sig_blks) ex_loop.(str_ptr) ts
+      = Some g_d ->
+      g_d.(ptr) = None ->
+      nth_error g_d.(str) 1 = Some v ->
+      ~ In [DVInt 2; DVString "b"] (lower_value v).
+  Proof.
+    intros ts g_d v Hsteps Hptr Hnth Hin.
+    apply dl_loop_no_other_row.
+    eapply compile_result_complete; try eassumption. apply ex_loop_wt.
+  Qed.
+
+  (* the timestamped completeness theorem is still the one to use for facts
+     about a particular step.  For instance the program has not terminated
+     after one step, because terminating needs control to have reached block 1,
+     which cannot happen at time 0 *)
 
   Lemma dl_loop_not_done_at_1 :
     ~ program.interp dl_loop (fun _ => False)
@@ -1216,8 +1615,6 @@ Section Examples.
     inversion Hargs2 as [ | ? ? ? ? Ht2 _ ]; subst.
     apply interp_one_plus in Ht2. destruct Ht2 as [n2 [Hn2 _]]. discriminate Hn2.
   Qed.
-
-  (* (6) hence the source program has not terminated after one step *)
 
   Corollary src_loop_not_done_at_1 :
     forall g_d,
