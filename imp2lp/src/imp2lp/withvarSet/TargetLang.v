@@ -103,6 +103,16 @@ Section WithContext'.
       @eq rel' (aux_rel' b x a) (aux_rel' b' x' a') -> b = b' /\ x = x' /\ a = a'.
   Proof. intros. injection H. auto. Qed.
 
+  Lemma res_rel'_inj : forall x y, @eq rel' (res_rel' x) (res_rel' y) -> x = y.
+  Proof. intros x y H. injection H. auto. Qed.
+
+  Lemma glob_res_disj : forall g x, @eq rel' (glob_rel' g) (res_rel' x) -> False.
+  Proof. intros. discriminate. Qed.
+
+  Lemma aux_res_disj : forall b x a y,
+      @eq rel' (aux_rel' b x a) (res_rel' y) -> False.
+  Proof. intros. discriminate. Qed.
+
   Lemma glob_rel'_inj : forall g g', @eq rel' (glob_rel' g) (glob_rel' g') -> g = g'.
   Proof. intros. injection H. auto. Qed.
 

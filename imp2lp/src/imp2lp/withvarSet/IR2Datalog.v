@@ -105,7 +105,7 @@ Section WithContext'.
   Definition lower_dblocks (var_ar : list nat) (blks : list dblock) : list rule :=
     apply_with_idx (lower_dblock var_ar) blks.
 
-  Definition lower_dprog (var_ar : list nat) (pr : dprog) : list rule :=
+  Definition lower_dprog_core (var_ar : list nat) (pr : dprog) : list rule :=
     List.map lower_init_rule pr.(dprog_init).(program.rules) ++
       lower_dblocks var_ar pr.(dprog_blks).
 
@@ -190,10 +190,10 @@ Section WithContext'.
       + repeat constructor.
   Qed.
 
-  Lemma lower_dprog_impl : forall var_ar pr rl,
-      In rl (lower_dprog var_ar pr) -> is_impl rl.
+  Lemma lower_dprog_core_impl : forall var_ar pr rl,
+      In rl (lower_dprog_core var_ar pr) -> is_impl rl.
   Proof.
-    unfold lower_dprog. intros var_ar pr rl Hin.
+    unfold lower_dprog_core. intros var_ar pr rl Hin.
     rewrite in_app_iff in Hin. destruct Hin as [Hin | Hin].
     - rewrite in_map_iff in Hin. destruct Hin as [rl0 [<- _]].
       unfold lower_init_rule.
@@ -209,8 +209,8 @@ Section WithContext'.
 
 
 
-  Lemma in_lower_dprog : forall var_ar pr rl,
-      In rl (lower_dprog var_ar pr) ->
+  Lemma in_lower_dprog_core : forall var_ar pr rl,
+      In rl (lower_dprog_core var_ar pr) ->
       (exists rl0, In rl0 pr.(dprog_init).(program.rules) /\ rl = lower_init_rule rl0) \/
         (exists b blk,
             nth_error pr.(dprog_blks) b = Some blk /\
@@ -223,7 +223,7 @@ Section WithContext'.
                          rl = mk_mut_update_rule b x n) \/
                  In rl (lower_flow b blk.(dblock_fl)))).
   Proof.
-    intros var_ar pr rl Hin. unfold lower_dprog in Hin.
+    intros var_ar pr rl Hin. unfold lower_dprog_core in Hin.
     apply in_app_or in Hin. destruct Hin as [Hin | Hin].
     - left. rewrite in_map_iff in Hin. destruct Hin as [rl0 [<- Hin0]]. eauto.
     - right. unfold lower_dblocks in Hin.
@@ -256,67 +256,67 @@ Section WithContext'.
 
   (* Membership of the generated rules, the other way round *)
 
-  Lemma in_lower_dprog_init : forall var_ar pr rl0,
+  Lemma in_lower_dprog_core_init : forall var_ar pr rl0,
       In rl0 pr.(dprog_init).(program.rules) ->
-      In (lower_init_rule rl0) (lower_dprog var_ar pr).
+      In (lower_init_rule rl0) (lower_dprog_core var_ar pr).
   Proof.
-    intros. unfold lower_dprog. apply in_or_app. left.
+    intros. unfold lower_dprog_core. apply in_or_app. left.
     apply in_map. assumption.
   Qed.
 
-  Lemma in_lower_dprog_block : forall var_ar pr b blk rl,
+  Lemma in_lower_dprog_core_block : forall var_ar pr b blk rl,
       nth_error pr.(dprog_blks) b = Some blk ->
       In rl (lower_dblock var_ar b blk) ->
-      In rl (lower_dprog var_ar pr).
+      In rl (lower_dprog_core var_ar pr).
   Proof.
-    intros. unfold lower_dprog. apply in_or_app. right.
+    intros. unfold lower_dprog_core. apply in_or_app. right.
     unfold lower_dblocks. eapply In_apply_with_idx_intro; eassumption.
   Qed.
 
-  Lemma in_lower_dprog_asgn : forall var_ar pr b blk x n m rl0,
+  Lemma in_lower_dprog_core_asgn : forall var_ar pr b blk x n m rl0,
       nth_error pr.(dprog_blks) b = Some blk ->
       nth_error blk.(dblock_asgns) x = Some m ->
       nth_error var_ar x = Some n ->
       In rl0 m.(program.rules) ->
-      In (lower_rule b (Some x) rl0) (lower_dprog var_ar pr).
+      In (lower_rule b (Some x) rl0) (lower_dprog_core var_ar pr).
   Proof.
     intros var_ar pr b blk x n m rl0 Hblk Hm Hn Hin.
-    eapply in_lower_dprog_block; [ eassumption | ].
+    eapply in_lower_dprog_core_block; [ eassumption | ].
     unfold lower_dblock. apply in_or_app. left.
     unfold lower_asgns. eapply In_apply_with_idx_intro; [ eassumption | ].
     rewrite Hn. right. apply in_map. assumption.
   Qed.
 
-  Lemma in_lower_dprog_mut : forall var_ar pr b blk x n m,
+  Lemma in_lower_dprog_core_mut : forall var_ar pr b blk x n m,
       nth_error pr.(dprog_blks) b = Some blk ->
       nth_error blk.(dblock_asgns) x = Some m ->
       nth_error var_ar x = Some n ->
-      In (mk_mut_update_rule b x n) (lower_dprog var_ar pr).
+      In (mk_mut_update_rule b x n) (lower_dprog_core var_ar pr).
   Proof.
     intros var_ar pr b blk x n m Hblk Hm Hn.
-    eapply in_lower_dprog_block; [ eassumption | ].
+    eapply in_lower_dprog_core_block; [ eassumption | ].
     unfold lower_dblock. apply in_or_app. left.
     unfold lower_asgns. eapply In_apply_with_idx_intro; [ eassumption | ].
     rewrite Hn. left. reflexivity.
   Qed.
 
-  Lemma in_lower_dprog_flow : forall var_ar pr b blk rl,
+  Lemma in_lower_dprog_core_flow : forall var_ar pr b blk rl,
       nth_error pr.(dprog_blks) b = Some blk ->
       In rl (lower_flow b blk.(dblock_fl)) ->
-      In rl (lower_dprog var_ar pr).
+      In rl (lower_dprog_core var_ar pr).
   Proof.
-    intros. eapply in_lower_dprog_block; [ eassumption | ].
+    intros. eapply in_lower_dprog_core_block; [ eassumption | ].
     unfold lower_dblock. apply in_or_app. right. assumption.
   Qed.
 
-  Lemma in_lower_dprog_cond : forall var_ar pr b blk q k1 k2 rl0,
+  Lemma in_lower_dprog_core_cond : forall var_ar pr b blk q k1 k2 rl0,
       nth_error pr.(dprog_blks) b = Some blk ->
       blk.(dblock_fl) = DFIf q k1 k2 ->
       In rl0 q.(program.rules) ->
-      In (lower_rule b None rl0) (lower_dprog var_ar pr).
+      In (lower_rule b None rl0) (lower_dprog_core var_ar pr).
   Proof.
     intros var_ar pr b blk q k1 k2 rl0 Hblk Hfl Hin.
-    eapply in_lower_dprog_flow; [ eassumption | ].
+    eapply in_lower_dprog_core_flow; [ eassumption | ].
     rewrite Hfl. cbn [lower_flow]. apply in_or_app. left.
     apply in_map. assumption.
   Qed.
@@ -331,14 +331,14 @@ Section WithContext'.
 
   Lemma concl_aux_is_module_rule : forall var_ar aux pr rl f fs b x a,
       dprog_wf var_ar aux pr ->
-      In rl (lower_dprog var_ar pr) ->
+      In rl (lower_dprog_core var_ar pr) ->
       rule.interp rl f fs ->
       f.(normal_fact.rel) = aux_rel' b x a ->
       exists m rl0,
         module_of pr b x = Some m /\ In rl0 m.(program.rules) /\ rl = lower_rule b x rl0.
   Proof.
     intros var_ar aux pr rl f fs b x a [Hinit Hblk] Hin Hi Hrel.
-    apply in_lower_dprog in Hin.
+    apply in_lower_dprog_core in Hin.
     destruct Hin as [ [rl0 [Hin0 ->]] | [b0 [blk [Hnth Hcases]]] ].
     - (* an init rule: its conclusion is a global relation *)
       exfalso. unfold init_module_wf in Hinit. destruct Hinit as [Hinit _].
@@ -559,7 +559,7 @@ Section WithContext'.
     Lemma lower_rules_sound : forall var_ar aux pr,
         dprog_wf var_ar aux pr ->
         forall f,
-          program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False) f ->
+          program.interp (tgt_program (lower_dprog_core var_ar pr)) (fun _ => False) f ->
           match f with
           | fact.normal nf =>
               match nf.(normal_fact.rel) with
@@ -569,7 +569,7 @@ Section WithContext'.
                       match module_of pr b x with
                       | Some m =>
                           program.interp m
-                            (glob_at (tgt_program (lower_dprog var_ar pr)) t)
+                            (glob_at (tgt_program (lower_dprog_core var_ar pr)) t)
                             (mk_fact (aux_rel a) vs)
                       | None => True
                       end
@@ -634,7 +634,7 @@ Section WithContext'.
       assert (Hboth :
                Forall2 (clause.interp (reify_context ctx')) hyps0 (map reify_nf fs0) /\
                  Forall (program.interp m
-                           (glob_at (tgt_program (lower_dprog var_ar pr)) t))
+                           (glob_at (tgt_program (lower_dprog_core var_ar pr)) t))
                    (map fact.normal (map reify_nf fs0))).
       { clear Hmwf Hcvals Hcrel Hcargs Erel Eargs Hin Hin0. revert IH Hall.
         induction Hhyps as [ | hc nf' hyps1 fs1 Hhc Hrest IHrest ];
@@ -763,18 +763,18 @@ Section WithContext'.
     (* A module derivation from [Q] becomes a target derivation at time [t] *)
     Lemma lower_rules_complete : forall var_ar pr b x m t (Q : ir_fact -> Prop),
         (forall rl0, In rl0 m.(program.rules) ->
-                In (lower_rule b x rl0) (lower_dprog var_ar pr)) ->
+                In (lower_rule b x rl0) (lower_dprog_core var_ar pr)) ->
         Forall (fun rl0 => match rl0 with
                         | rule.impl _ _ => True
                         | _ => False
                         end) m.(program.rules) ->
         (forall nf0, Q (fact.normal nf0) ->
-                program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False)
+                program.interp (tgt_program (lower_dprog_core var_ar pr)) (fun _ => False)
                   (fact.normal (lower_nf b x t nf0))) ->
         forall f, program.interp m Q f ->
           match f with
           | fact.normal nf =>
-              program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False)
+              program.interp (tgt_program (lower_dprog_core var_ar pr)) (fun _ => False)
                 (fact.normal (lower_nf b x t nf))
           | fact.meta _ => True
           end.
@@ -844,11 +844,110 @@ Section WithContext'.
       apply reify_context_interp_exprs. assumption.
     Qed.
 
-    Lemma lower_dprog_sound :
+    (* Timestamps are numbers: every global fact the lowered rules derive has a
+       numeric first column, because the rules that conclude one put either
+       [zero] or [one_plus] there. *)
+    Lemma core_glob_nat : forall var_ar aux pr g args,
+        dprog_wf var_ar aux pr ->
+        program.interp (tgt_program (lower_dprog_core var_ar pr)) (fun _ => False)
+          (fact.normal {| normal_fact.rel := glob_rel' g;
+                          normal_fact.args := args |}) ->
+        exists t rest, args = DVNat t :: rest.
+    Proof.
+      intros var_ar aux pr g args Hwf Hd.
+      apply pftree.invert in Hd. destruct Hd as [ [] | [l [Hstep Hall]] ].
+      inversion Hstep as [nf hyps Hex Heqf | mf hyps Hex Heqf]; subst;
+        try (cbn in Hex; inversion Hex; fail).
+      rewrite Exists_exists in Hex. destruct Hex as [rl [Hin Hi]].
+      cbn [tgt_program program.rules] in Hin.
+      pose proof Hin as Hin'. apply in_lower_dprog_core in Hin'.
+      destruct Hin' as [ [rl0 [Hin0 ->]] | [b [blk [Hblk Hcases]]] ].
+      - (* an initial-state rule: the timestamp is the literal zero *)
+        destruct Hwf as [Hinit _]. destruct Hinit as [Hinit _].
+        rewrite Forall_forall in Hinit. specialize (Hinit _ Hin0).
+        destruct rl0 as [concls0 hyps0 | ]; cbn [lower_init_rule] in Hi, Hinit;
+          [ | contradiction ].
+        destruct concls0 as [ | c0 [ | ] ]; cbn in Hi, Hinit; try contradiction.
+        destruct hyps0; cbn in Hi, Hinit; [ | contradiction ].
+        apply rule_impl_interp_inv in Hi. destruct Hi as [ctx [fs [Hc _]]].
+        destruct Hc as [_ Hargs].
+        cbn [lower_init_clause mk_clause' clause.args normal_fact.args] in Hargs.
+        inversion Hargs as [ | ? v ? rest Hhead _ ]; subst.
+        apply interp_zero in Hhead. subst v. eauto.
+      - destruct Hcases as [ Hasgn | [ Hmut | Hflow ] ].
+        + (* a module rule concludes an auxiliary relation, not a global one *)
+          exfalso.
+          destruct Hasgn as [x0 [n [m [rl0 [Hn [Hm [Hin0 ->]]]]]]].
+          destruct Hwf as [_ Hblkwf]. specialize (Hblkwf _ _ Hblk).
+          destruct Hblkwf as [_ [Hasgn _]].
+          specialize (Hasgn _ _ _ Hm Hn). destruct Hasgn as [[Hmwf _] _].
+          rewrite Forall_forall in Hmwf. specialize (Hmwf _ Hin0).
+          unfold concl_aux_arity_ok in Hmwf.
+          destruct rl0 as [concls0 hyps1 | ]; cbn in Hmwf, Hi; [ | contradiction ].
+          destruct concls0 as [ | c0 [ | ] ]; cbn in Hmwf, Hi; try contradiction.
+          destruct c0 as [crel0 cargs0]; cbn in Hmwf.
+          destruct crel0 as [ g1 | a1 ]; [ contradiction | ].
+          apply rule_impl_interp_inv in Hi. destruct Hi as [ctx [fs [Hc _]]].
+          destruct Hc as [Hrel _].
+          cbn [lower_clause mk_clause' clause.rel lower_rel
+                 normal_fact.rel] in Hrel.
+          eapply glob_aux_disj. symmetry. exact Hrel.
+        + (* the store-update rule: the timestamp is a successor *)
+          destruct Hmut as [x0 [n [Hn ->]]].
+          apply rule_impl_interp_inv in Hi. destruct Hi as [ctx [fs [Hc _]]].
+          destruct Hc as [_ Hargs].
+          cbn [mk_mut_update_rule mk_clause' clause.args normal_fact.args] in Hargs.
+          inversion Hargs as [ | ? v ? rest Hhead _ ]; subst.
+          apply interp_one_plus in Hhead. destruct Hhead as [n0 [-> _]]. eauto.
+        + (* a control-flow rule *)
+          destruct (dblock_fl blk) as [ k | q k1 k2 | ] eqn:Efl;
+            cbn [lower_flow] in Hflow.
+          * destruct Hflow as [ <- | [] ].
+            apply rule_impl_interp_inv in Hi. destruct Hi as [ctx [fs [Hc _]]].
+            destruct Hc as [_ Hargs].
+            cbn [mk_blk_active_clause mk_clause' clause.args
+                   normal_fact.args] in Hargs.
+            inversion Hargs as [ | ? v ? rest Hhead _ ]; subst.
+            apply interp_one_plus in Hhead. destruct Hhead as [n0 [-> _]]. eauto.
+          * apply in_app_or in Hflow. destruct Hflow as [Hflow | Hflow].
+            -- (* a rule of the branch condition's module *)
+               exfalso.
+               apply in_map_iff in Hflow. destruct Hflow as [rl0 [<- Hin0]].
+               destruct Hwf as [_ Hblkwf]. specialize (Hblkwf _ _ Hblk).
+               destruct Hblkwf as [_ [_ Hcond]]. rewrite Efl in Hcond.
+               destruct Hcond as [[Hmwf _] _].
+               rewrite Forall_forall in Hmwf. specialize (Hmwf _ Hin0).
+               unfold concl_aux_arity_ok in Hmwf.
+               destruct rl0 as [concls0 hyps1 | ]; cbn in Hmwf, Hi;
+                 [ | contradiction ].
+               destruct concls0 as [ | c0 [ | ] ]; cbn in Hmwf, Hi; try contradiction.
+               destruct c0 as [crel0 cargs0]; cbn in Hmwf.
+               destruct crel0 as [ g1 | a1 ]; [ contradiction | ].
+               apply rule_impl_interp_inv in Hi. destruct Hi as [ctx [fs [Hc _]]].
+               destruct Hc as [Hrel _].
+               cbn [lower_clause mk_clause' clause.rel lower_rel
+                      normal_fact.rel] in Hrel.
+               eapply glob_aux_disj. symmetry. exact Hrel.
+            -- destruct Hflow as [ <- | [ <- | [] ] ];
+                 apply rule_impl_interp_inv in Hi; destruct Hi as [ctx [fs [Hc _]]];
+                 destruct Hc as [_ Hargs];
+                 cbn [mk_blk_active_clause mk_clause' clause.args
+                        normal_fact.args] in Hargs;
+                 inversion Hargs as [ | ? v ? rest Hhead _ ]; subst;
+                 apply interp_one_plus in Hhead; destruct Hhead as [n0 [-> _]]; eauto.
+          * destruct Hflow as [ <- | [] ].
+            apply rule_impl_interp_inv in Hi. destruct Hi as [ctx [fs [Hc _]]].
+            destruct Hc as [_ Hargs].
+            cbn [mk_clause' clause.args normal_fact.args] in Hargs.
+            inversion Hargs as [ | ? v ? rest Hhead _ ]; subst.
+            apply interp_one_plus in Hhead. destruct Hhead as [n0 [-> _]]. eauto.
+    Qed.
+
+    Lemma lower_dprog_core_sound :
       forall (var_ar : list nat) aux (pr : dprog),
         dprog_wf var_ar aux pr ->
         forall (g : global_rel) (us : list dvalue) (ts : nat),
-          program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False)
+          program.interp (tgt_program (lower_dprog_core var_ar pr)) (fun _ => False)
             (fact.normal {| normal_fact.rel := glob_rel' g;
                             normal_fact.args := DVNat ts :: us |}) ->
           dprog_impl pr ts (mk_fact (glob_rel g) us).
@@ -860,7 +959,7 @@ Section WithContext'.
         try (cbn in Hex; inversion Hex; fail);
         rewrite Exists_exists in Hex; destruct Hex as [rl [Hin Hi]];
         cbn [tgt_program program.rules] in Hin;
-        pose proof Hin as Hin'; apply in_lower_dprog in Hin';
+        pose proof Hin as Hin'; apply in_lower_dprog_core in Hin';
         destruct Hin' as [ [rl0 [Hin0 ->]] | [b [blk [Hblk Hcases]]] ].
       - (* time 0, an init rule *)
         destruct Hwf as [Hinit _].
@@ -1511,12 +1610,12 @@ Section WithContext'.
       intros rl0 Hok. destruct rl0; [ exact I | exact Hok ].
     Qed.
 
-    Lemma lower_dprog_complete :
+    Lemma lower_dprog_core_complete :
       forall (var_ar : list nat) aux (pr : dprog),
         dprog_wf var_ar aux pr ->
         forall (g : global_rel) (us : list dvalue) (ts : nat),
           dprog_impl pr ts (mk_fact (glob_rel g) us) ->
-          program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False)
+          program.interp (tgt_program (lower_dprog_core var_ar pr)) (fun _ => False)
             (fact.normal {| normal_fact.rel := glob_rel' g;
                             normal_fact.args := DVNat ts :: us |}).
     Proof.
@@ -1532,7 +1631,7 @@ Section WithContext'.
         eapply pftree.step with (l := map fact.normal []).
         + apply program.rule_step. rewrite Exists_exists.
           exists (lower_init_rule (rule.impl [ c ] [])).
-          split; [ apply in_lower_dprog_init; exact Hin0 | ].
+          split; [ apply in_lower_dprog_core_init; exact Hin0 | ].
           cbn [lower_init_rule].
           apply rule.interp_impl with (ctx := lower_context ctx 0).
           * apply Exists_cons_hd.
@@ -1553,7 +1652,7 @@ Section WithContext'.
           cbn [normal_fact.rel]. eauto. }
         assert (HQ : forall xo nf0,
                    dprog_impl pr ts (fact.normal nf0) ->
-                   program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False)
+                   program.interp (tgt_program (lower_dprog_core var_ar pr)) (fun _ => False)
                      (fact.normal (lower_nf k xo ts nf0))).
         { intros xo nf0 Hnf0.
           pose proof (dprog_impl_glob _ _ _ _ Hinit Hnf0) as [g0 [vs Heq]].
@@ -1574,7 +1673,7 @@ Section WithContext'.
               (l := map fact.normal [ {| normal_fact.rel := glob_rel' (blk_rel k);
                                          normal_fact.args := [DVNat ts] |} ]).
             -- apply program.rule_step. rewrite Exists_exists. eexists. split.
-               ++ eapply in_lower_dprog_flow; [ exact Hnth | ].
+               ++ eapply in_lower_dprog_core_flow; [ exact Hnth | ].
                   cbn [dblock_fl lower_flow]. left. reflexivity.
                ++ apply rule.interp_impl with (ctx := lower_context map.empty ts).
                   ** apply Exists_cons_hd. unfold clause.interp.
@@ -1598,7 +1697,7 @@ Section WithContext'.
             -- (* the condition held *)
                pose proof (lower_rules_complete var_ar pr k None cond ts _
                              (fun rl0 Hin0 =>
-                                in_lower_dprog_cond var_ar pr k _ cond k1 k2 rl0
+                                in_lower_dprog_core_cond var_ar pr k _ cond k1 k2 rl0
                                   Hnth eq_refl Hin0)
                              (module_wf_impl _ _ Hqwf) (HQ None) _ Hcond) as Dcond.
                cbn [lower_nf lower_rel normal_fact.rel normal_fact.args] in Dcond.
@@ -1609,7 +1708,7 @@ Section WithContext'.
                            {| normal_fact.rel := aux_rel' k None 0;
                               normal_fact.args := [DVNat ts; DVBool true] |} ]).
                ++ apply program.rule_step. rewrite Exists_exists. eexists. split.
-                  ** eapply in_lower_dprog_flow; [ exact Hnth | ].
+                  ** eapply in_lower_dprog_core_flow; [ exact Hnth | ].
                      cbn [dblock_fl lower_flow]. apply in_or_app. right.
                      left. reflexivity.
                   ** apply rule.interp_impl with (ctx := lower_context map.empty ts).
@@ -1636,7 +1735,7 @@ Section WithContext'.
             -- (* the condition failed *)
                pose proof (lower_rules_complete var_ar pr k None cond ts _
                              (fun rl0 Hin0 =>
-                                in_lower_dprog_cond var_ar pr k _ cond k1 k2 rl0
+                                in_lower_dprog_core_cond var_ar pr k _ cond k1 k2 rl0
                                   Hnth eq_refl Hin0)
                              (module_wf_impl _ _ Hqwf) (HQ None) _ Hcond) as Dcond.
                cbn [lower_nf lower_rel normal_fact.rel normal_fact.args] in Dcond.
@@ -1647,7 +1746,7 @@ Section WithContext'.
                            {| normal_fact.rel := aux_rel' k None 0;
                               normal_fact.args := [DVNat ts; DVBool false] |} ]).
                ++ apply program.rule_step. rewrite Exists_exists. eexists. split.
-                  ** eapply in_lower_dprog_flow; [ exact Hnth | ].
+                  ** eapply in_lower_dprog_core_flow; [ exact Hnth | ].
                      cbn [dblock_fl lower_flow]. apply in_or_app. right.
                      right. left. reflexivity.
                   ** apply rule.interp_impl with (ctx := lower_context map.empty ts).
@@ -1678,7 +1777,7 @@ Section WithContext'.
               (l := map fact.normal [ {| normal_fact.rel := glob_rel' (blk_rel k);
                                          normal_fact.args := [DVNat ts] |} ]).
             -- apply program.rule_step. rewrite Exists_exists. eexists. split.
-               ++ eapply in_lower_dprog_flow; [ exact Hnth | ].
+               ++ eapply in_lower_dprog_core_flow; [ exact Hnth | ].
                   cbn [dblock_fl lower_flow]. left. reflexivity.
                ++ apply rule.interp_impl with (ctx := lower_context map.empty ts).
                   ** apply Exists_cons_hd. unfold clause.interp.
@@ -1705,7 +1804,7 @@ Section WithContext'.
           rewrite Haux0 in Harity.
           pose proof (lower_rules_complete var_ar pr k (Some x) asgn ts _
                         (fun rl0 Hin0 =>
-                           in_lower_dprog_asgn var_ar pr k blk x n asgn rl0
+                           in_lower_dprog_core_asgn var_ar pr k blk x n asgn rl0
                              Hnth Hnthx Hn Hin0)
                         (module_wf_impl _ _ Hmwf) (HQ (Some x)) _ Hderiv) as Daux.
           cbn [lower_nf lower_rel normal_fact.rel normal_fact.args] in Daux.
@@ -1717,7 +1816,7 @@ Section WithContext'.
                          normal_fact.args := [DVNat ts] |} ]).
           * apply program.rule_step. rewrite Exists_exists.
             exists (mk_mut_update_rule k x n).
-            split; [ eapply in_lower_dprog_mut; eassumption | ].
+            split; [ eapply in_lower_dprog_core_mut; eassumption | ].
             unfold mk_mut_update_rule.
             apply rule.interp_impl with (ctx := lower_context (mut_ctx 0 args) ts).
             -- apply Exists_cons_hd. unfold clause.interp.

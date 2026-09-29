@@ -1,4 +1,4 @@
-From imp2lp.withvarSet Require Import SrcLang Intermediate Utils TargetLang Src2IR IR2Datalog.
+From imp2lp.withvarSet Require Import SrcLang Intermediate Utils TargetLang Src2IR IR2Datalog Results.
 From imp2lp Require Import Value MyTactics.
 From Stdlib Require Import List String ZArith Lia.
 From Datalog Require Import Pftree Datalog.
@@ -132,7 +132,7 @@ Section WithMap.
     intros g Hwt r us ts H.
     destruct (lower_cfg_dprog_wf _ Hwt) as [aux Hwf].
     unfold compile in H.
-    apply (lower_dprog_sound _ aux _ Hwf) in H.
+    apply (lower_dprog_sound _ aux _ _ _ _ Hwf) in H.
     apply (lower_cfg_sound _ ts Hwt) in H.
     unfold lower_option_state in H.
     destruct (cfg_steps _ _ _); assumption.
@@ -151,11 +151,101 @@ Section WithMap.
     intros g ts g_d Hwt Hsteps r us Hst.
     destruct (lower_cfg_dprog_wf _ Hwt) as [aux Hwf].
     unfold compile.
-    apply (lower_dprog_complete _ aux _ Hwf).
+    eapply (lower_dprog_complete _ aux _ _ _ _ Hwf).
     eapply lower_cfg_complete; eauto.
   Qed.
-End WithMap.
 
+
+
+  (* ===== The observable output =====
+
+     The result relations hold the values the mutable variables have when the
+     program stops, with no timestamp column: this is what a consumer of the
+     compiled program reads, and it needs to know nothing about the encoding of
+     steps.  Both directions are corollaries of the timestamped theorems above,
+     since a run reaches [terminate] exactly at the step where it stops. *)
+
+  Theorem compile_result_sound :
+    forall (g : cfg) (x : nat) (vs : list dvalue),
+      well_typed_cfg g ->
+      program.interp (compile g) (fun _ => False)
+        (fact.normal {| normal_fact.rel := res_rel' x;
+                        normal_fact.args := vs |}) ->
+      exists ts g_d v,
+        cfg_steps (venv:=venv) g.(sig_blks) g.(str_ptr) ts = Some g_d /\
+          g_d.(ptr) = None /\
+          nth_error g_d.(str) x = Some v /\
+          In vs (lower_value v).
+  Proof.
+    intros g x vs Hwt Hd.
+    destruct (lower_cfg_dprog_wf _ Hwt) as [aux Hwf].
+    unfold compile in Hd.
+    apply (lower_dprog_res_sound _ aux _ _ _ Hwf) in Hd.
+    destruct Hd as [n [ts [Hn [Hlen [Hmut Hterm]]]]].
+    pose proof (lower_cfg_sound _ ts Hwt _ Hmut) as Hs1.
+    pose proof (lower_cfg_sound _ ts Hwt _ Hterm) as Hs2.
+    unfold lower_option_state in Hs1, Hs2.
+    destruct (cfg_steps _ _ _) as [g_d | ] eqn:Hsteps; [ | contradiction ].
+    assert (Hptr : g_d.(ptr) = None).
+    { destruct Hs2 as [Hstr | Hptr].
+      - exfalso. destruct Hstr as [x0 [v [vs' [_ [_ Heq]]]]].
+        apply mk_fact_inj_ir in Heq. destruct Heq as [Hr _].
+        apply glob_rel_inj_ir in Hr. discriminate Hr.
+      - destruct (ptr g_d) as [k | ]; [ | reflexivity ].
+        exfalso. cbn [lower_ptr] in Hptr.
+        apply mk_fact_inj_ir in Hptr. destruct Hptr as [Hr _].
+        apply glob_rel_inj_ir in Hr. discriminate Hr. }
+    destruct Hs1 as [Hstr | Hptr'].
+    - destruct Hstr as [x0 [v [vs' [Hnth [Hin Heq]]]]].
+      apply mk_fact_inj_ir in Heq. destruct Heq as [Hr Hus].
+      apply glob_rel_inj_ir in Hr. injection Hr as <-. subst vs'.
+      exists ts, g_d, v. auto.
+    - exfalso. destruct (ptr g_d) as [k | ]; cbn [lower_ptr] in Hptr';
+        apply mk_fact_inj_ir in Hptr'; destruct Hptr' as [Hr _];
+        apply glob_rel_inj_ir in Hr; discriminate Hr.
+  Qed.
+
+  Theorem compile_result_complete :
+    forall (g_s : cfg_static) (g_d0 : cfg_dynamic) (ts : nat) (g_d : cfg_dynamic)
+      (x : nat) v vs,
+      well_typed_cfg {| sig_blks := g_s; str_ptr := g_d0 |} ->
+      cfg_steps (venv:=venv) g_s g_d0 ts = Some g_d ->
+      g_d.(ptr) = None ->
+      nth_error g_d.(str) x = Some v ->
+      In vs (lower_value v) ->
+      program.interp (compile {| sig_blks := g_s; str_ptr := g_d0 |})
+        (fun _ => False)
+        (fact.normal {| normal_fact.rel := res_rel' x;
+                        normal_fact.args := vs |}).
+  Proof.
+    intros g_s g_d0 ts g_d x v vs Hwt Hsteps Hptr Hnth Hin.
+    destruct (lower_cfg_dprog_wf _ Hwt) as [aux Hwf].
+    pose proof Hwt as Hwt'. unfold well_typed_cfg in Hwt'.
+    cbn [sig_blks str_ptr] in Hwt'. destruct Hwt' as (Hsig & _ & _ & _).
+    pose proof (cfg_steps_preservation _ _ _ _ Hwt Hsteps) as Hwt1.
+    pose proof Hwt1 as Hwt1'. unfold well_typed_cfg in Hwt1'.
+    cbn [sig_blks str_ptr] in Hwt1'. destruct Hwt1' as (_ & _ & Hstr1 & _).
+    unfold str_wf in Hstr1.
+    edestruct Forall2_nth_error_l as [t [Hsigt Hvt]];
+      [ exact Hstr1 | exact Hnth | ].
+    assert (Hwft : type_wf t).
+    { unfold sig_wf in Hsig. rewrite Forall_forall in Hsig.
+      apply Hsig. eapply nth_error_In. exact Hsigt. }
+    unfold compile. cbn [sig_blks str_ptr].
+    eapply lower_dprog_res_complete with
+      (aux := aux) (n := List.length (args_of_type t)) (ts := ts).
+    - exact Hwf.
+    - unfold arities_of.
+      apply (map_nth_error (fun t => List.length (args_of_type t))).
+      exact Hsigt.
+    - eapply lower_value_length; eassumption.
+    - eapply lower_cfg_complete; [ exact Hsteps | exact Hwt | ].
+      left. exists x, v, vs. split; [ exact Hnth | ].
+      split; [ exact Hin | reflexivity ].
+    - eapply lower_cfg_complete; [ exact Hsteps | exact Hwt | ].
+      right. cbn [ptr] in Hptr |- *. rewrite Hptr. reflexivity.
+  Qed.
+End WithMap.
 
 (* ===== Worked examples =====
 
@@ -263,7 +353,11 @@ Section Examples.
     first [ (apply glob_rel'_inj in H; discriminate H)
           | (apply aux_rel'_inj in H; destruct H as [? [? ?]]; congruence)
           | (exfalso; eapply glob_aux_disj; exact H)
-          | (exfalso; eapply glob_aux_disj; symmetry; exact H) ].
+          | (exfalso; eapply glob_aux_disj; symmetry; exact H)
+          | (exfalso; eapply glob_res_disj; exact H)
+          | (exfalso; eapply glob_res_disj; symmetry; exact H)
+          | (exfalso; eapply aux_res_disj; exact H)
+          | (exfalso; eapply aux_res_disj; symmetry; exact H) ].
 
   (* refute one candidate rule; fails (leaving the goal alone) when the rule's
      conclusion is on the right relation *)
@@ -327,7 +421,7 @@ Section Examples.
 
   (* (2) the Datalog program the compiler produces from it *)
 
-  (* Ten rules.  Writing [aux b x a] for the auxiliary relation
+  (* Twelve rules.  Writing [aux b x a] for the auxiliary relation
      [aux_rel' b (Some x) a], [t] for the timestamp column, and dropping the tag
      constructors:
 
@@ -342,6 +436,8 @@ Section Examples.
        aux 0 1 1(t, true).
        aux 0 1 2(t, age, name) :- mut0(t, age, name).
        terminate(t+1) :- blk0(t).
+       res0(V0, V1) :- mut0(t, V0, V1), terminate(t).      (* the results *)
+       res1(V0, V1) :- mut1(t, V0, V1), terminate(t).
 
      A guard is encoded by requiring the predicate's *value* to appear in the
      relation that holds only [true]; that is what makes bob underivable below,
@@ -350,7 +446,7 @@ Section Examples.
 
   Definition dl_filter : program := compile ex_filter.
 
-  Lemma dl_filter_rule_count : List.length dl_filter.(program.rules) = 10.
+  Lemma dl_filter_rule_count : List.length dl_filter.(program.rules) = 12.
   Proof. reflexivity. Qed.
 
   (* (3) a record in the output of the Datalog program, derived in Datalog *)
@@ -597,7 +693,7 @@ Section Examples.
 
   (* (2) the Datalog program the compiler produces from it *)
 
-  (* Fourteen rules, in the same notation as above:
+  (* Seventeen rules, in the same notation as above:
 
        blk0(0).
        mut0(0, 1, "amy").                             (* initial employees *)
@@ -615,6 +711,9 @@ Section Examples.
        aux 0 2 2(t, did, name) :- mut0(t, did, name).      (* the left operand *)
        aux 0 2 4(t, did, dname) :- mut1(t, did, dname).    (* the right operand *)
        terminate(t+1) :- blk0(t).
+       res0(V0, V1) :- mut0(t, V0, V1), terminate(t).      (* the results *)
+       res1(V0, V1) :- mut1(t, V0, V1), terminate(t).
+       res2(V0, V1) :- mut2(t, V0, V1), terminate(t).
 
      The join's two operands get their own relations (2 and 4), the key test
      goes through the "true" relation (1) like a filter's guard, and the head
@@ -622,7 +721,7 @@ Section Examples.
 
   Definition dl_join : program := compile ex_join.
 
-  Lemma dl_join_rule_count : List.length dl_join.(program.rules) = 14.
+  Lemma dl_join_rule_count : List.length dl_join.(program.rules) = 17.
   Proof. reflexivity. Qed.
 
   (* (3) a record in the output of the Datalog program: amy works in
@@ -838,7 +937,7 @@ Section Examples.
 
   (* (2) the Datalog program the compiler produces from it *)
 
-  (* Sixteen rules -- two blocks, so the auxiliary relations carry the block
+  (* Eighteen rules -- two blocks, so the auxiliary relations carry the block
      number as well; [aux b _ a] is the relation for block [b]'s branch
      condition, [aux_rel' b None a]:
 
@@ -858,6 +957,8 @@ Section Examples.
        mut1(t+1, V0, V1) :- aux 1 1 0(t, V0, V1), blk1(t).
        aux 1 1 0(t, age, name) :- mut1(t, age, name).
        terminate(t+1) :- blk1(t).
+       res0(V) :- mut0(t, V), terminate(t).                (* the results *)
+       res1(V0, V1) :- mut1(t, V0, V1), terminate(t).
 
      Set insertion becomes two rules for one relation: the new row, and a copy
      of whatever the old set held.  Termination is reachable only through
@@ -865,7 +966,7 @@ Section Examples.
 
   Definition dl_loop : program := compile ex_loop.
 
-  Lemma dl_loop_rule_count : List.length dl_loop.(program.rules) = 16.
+  Lemma dl_loop_rule_count : List.length dl_loop.(program.rules) = 18.
   Proof. reflexivity. Qed.
 
   (* (3) a record in the output of the Datalog program: the flag starts [true],

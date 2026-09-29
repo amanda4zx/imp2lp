@@ -869,6 +869,20 @@ Section WithMap.
       rewrite in_flat_map; exists v0; split; [ assumption | eauto ].
   Qed.
 
+  (* A lowered value has one column per attribute of its type *)
+  Lemma lower_value_length : forall t v vs,
+      type_wf t -> type_of_value v t -> In vs (lower_value v) ->
+      List.length vs = List.length (args_of_type t).
+  Proof.
+    intros t v vs Hwf Hty Hin.
+    pose proof (interp_dexpr_reified_complete (map.empty : context) v) as Hre.
+    rewrite Forall_forall in Hre. specialize (Hre _ Hin).
+    destruct Hre as [es [Hes Hint]].
+    pose proof (lower_value_reified_length _ _ Hwf Hty) as Hlen.
+    rewrite Forall_forall in Hlen. specialize (Hlen _ Hes).
+    apply Forall2_length in Hint. rewrite <- Hint. exact Hlen.
+  Qed.
+
   (* ===== The initial module ===== *)
 
   Lemma lower_init_str_complete : forall (rls : list rule) (db : fact -> Prop) str x v vs',
