@@ -1,4 +1,4 @@
-From imp2lp.withvarSet Require Import SrcLang Intermediate Utils TargetLang Src2IR IR2Datalog Results.
+From imp2lp.withvarSet Require Import SrcLang Intermediate Utils TargetLang Src2IR IR2Datalog ResRules.
 From imp2lp Require Import Value MyTactics.
 From Stdlib Require Import List String ZArith Lia.
 From Datalog Require Import Pftree Datalog.
@@ -7,10 +7,12 @@ From coqutil Require Map.SortedListString.
 
 Import ListNotations.
 
-(* Composition of the two phases: from the CFG source language to plain
-   Datalog.  This is the only file that depends on both phases.
-
-   Definitions and correctness criteria only; no proofs yet. *)
+(* Composition of the compiler's stages: from the CFG source language to plain
+   Datalog with result relations.  This is the only file that depends on all of
+   them -- [Src2IR] and [IR2Datalog] between them make the timestamped program,
+   and [ResRules] wraps that output in the rules collecting the results -- and
+   the only one that states a criterion about the source semantics and the
+   emitted Datalog at once. *)
 
 (* The arity of each mutable variable's relation, read off the source signature *)
 Definition arities_of (g_sig : list type) : list nat :=
@@ -21,6 +23,10 @@ Section WithMap.
   Context {context' : map.map var' dvalue} {context'_ok : map.ok context'}.
   Context {tenv : map.map String.string type} {tenv_ok : map.ok tenv}.
   Context {venv : map.map String.string Value.value} {venv_ok : map.ok venv}.
+
+  (* the whole of phase two: lower the IR, then collect the results *)
+  Definition lower_dprog (var_ar : list nat) (pr : dprog) : list rule :=
+    with_results var_ar (lower_dprog_core var_ar pr).
 
   Definition compile (g : cfg) : program :=
     tgt_program (lower_dprog (arities_of g.(sig_blks).(sig)) (lower_cfg g.(sig_blks).(sig) g)).
@@ -116,6 +122,39 @@ Section WithMap.
 
      A global fact derived at timestamp [ts] by the compiled Datalog program
      corresponds to the source state after [ts] steps. *)
+
+  (* ===== Phase two, with the results collected =====
+
+     The timestamped facts are exactly those of the first stage: the result
+     rules conclude only result relations, and nothing reads them back. *)
+
+  Theorem lower_dprog_sound : forall var_ar aux pr g us ts,
+      dprog_wf var_ar aux pr ->
+      program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' g;
+                        normal_fact.args := DVNat ts :: us |}) ->
+      dprog_impl pr ts (mk_fact (glob_rel g) us).
+  Proof.
+    intros var_ar aux pr g us ts Hwf Hd.
+    eapply lower_dprog_core_sound; [ exact Hwf | ].
+    pose proof (interp_drop_extra (lower_dprog_core var_ar pr)
+                  (result_rules var_ar) _ _ (lower_dprog_core_res_free var_ar pr)
+                  (result_rules_conclude_res var_ar) Hd) as Hx.
+    cbn [fact_res_free normal_fact.rel] in Hx. apply Hx. exact I.
+  Qed.
+
+  Theorem lower_dprog_complete : forall var_ar aux pr g us ts,
+      dprog_wf var_ar aux pr ->
+      dprog_impl pr ts (mk_fact (glob_rel g) us) ->
+      program.interp (tgt_program (lower_dprog var_ar pr)) (fun _ => False)
+        (fact.normal {| normal_fact.rel := glob_rel' g;
+                        normal_fact.args := DVNat ts :: us |}).
+  Proof.
+    intros var_ar aux pr g us ts Hwf Hd.
+    eapply interp_incl_tgt;
+      [ | eapply lower_dprog_core_complete; [ exact Hwf | exact Hd ] ].
+    unfold lower_dprog, with_results. apply incl_appl, incl_refl.
+  Qed.
 
   Theorem compile_sound :
     forall (g : cfg),

@@ -1,4 +1,4 @@
-From imp2lp.withvarSet Require Import Intermediate.
+From imp2lp.withvarSet Require Import Intermediate Utils.
 From Stdlib Require Import List String ZArith.
 From Datalog Require Import Pftree Datalog.
 From coqutil Require Import Map.Interface.
@@ -191,5 +191,106 @@ Section WithContext'.
       expr.interp c' (expr.app (fnB (fn_BLit bb)) []) (DVBool bb).
   Proof.
     intros. econstructor; [ constructor | reflexivity ].
+  Qed.
+  (* ===== Rules and facts that mention no result relation =====
+
+     The last compilation stage adds rules on [res_rel'] to a program that had
+     none.  These predicates say that a rule, or a fact, belongs to the part
+     underneath, and the two lemmas below say how derivability moves between a
+     rule set and one extended that way. *)
+
+  (* ===== Rules that mention no result relation ===== *)
+
+  Definition clause_res_free (c : clause) : Prop :=
+    match c.(clause.rel) with
+    | res_rel' _ => False
+    | _ => True
+    end.
+
+  Definition rule_res_free (rl : rule) : Prop :=
+    match rl with
+    | rule.impl concls hyps =>
+        Forall clause_res_free concls /\ Forall clause_res_free hyps
+    | _ => True
+    end.
+
+  Definition concludes_res (rl : rule) : Prop :=
+    match rl with
+    | rule.impl concls _ => Forall (fun c => ~ clause_res_free c) concls
+    | _ => False
+    end.
+
+  Definition fact_res_free (nf : normal_fact) : Prop :=
+    match nf.(normal_fact.rel) with
+    | res_rel' _ => False
+    | _ => True
+    end.
+
+  (* ===== Adding the result rules changes nothing else ===== *)
+
+  Lemma interp_incl_tgt : forall (rls rls' : list rule) db f,
+      incl rls rls' ->
+      program.interp (tgt_program rls) db f ->
+      program.interp (tgt_program rls') db f.
+  Proof.
+    intros rls rls' db f Hincl Hd.
+    eapply pftree.weaken; [ exact Hd | ].
+    intros y l Hstep.
+    inversion Hstep as [nf hyps Hex Heqf | mf hyps Hex Heqf]; subst.
+    - apply program.rule_step. cbn [tgt_program program.rules] in Hex |- *.
+      rewrite Exists_exists in Hex |- *.
+      destruct Hex as [rl [Hin Hi]]. exists rl.
+      split; [ apply Hincl; assumption | assumption ].
+    - cbn [tgt_program program.meta_rules] in Hex. inversion Hex.
+  Qed.
+
+  Lemma interp_drop_extra : forall (rls extra : list rule) db f,
+      Forall rule_res_free rls ->
+      Forall concludes_res extra ->
+      program.interp (tgt_program (rls ++ extra)) db f ->
+      match f with
+      | fact.normal nf =>
+          fact_res_free nf -> program.interp (tgt_program rls) db (fact.normal nf)
+      | fact.meta _ => True
+      end.
+  Proof.
+    intros rls extra db f Hrls Hextra Hd.
+    induction Hd as [ f0 Hq | f0 l Hstep Hall IH ].
+    - destruct f0 as [nf0 | mf0]; [ | exact I ].
+      intros _. apply pftree.leaf. exact Hq.
+    - inversion Hstep as [nf hyps Hex Heqf | mf hyps Hex Heqf]; subst; [ | exact I ].
+      cbn [tgt_program program.rules] in Hex. rewrite Exists_exists in Hex.
+      destruct Hex as [rl [Hin Hi]].
+      intros Hfree.
+      apply in_app_or in Hin. destruct Hin as [Hin | Hin].
+      + (* a rule of the first stage: its premises are result-free too *)
+        rewrite Forall_forall in Hrls. pose proof (Hrls _ Hin) as Hrf.
+        destruct rl as [concls hyps0 | ]; [ | contradiction ].
+        destruct Hrf as [_ Hhyps].
+        inversion Hi as [concls' hyps' ctx nf' fs Hconcl Hh Heq1 Heq2 | ]; subst.
+        eapply pftree.step with (l := map fact.normal fs).
+        * apply program.rule_step. cbn [tgt_program program.rules].
+          rewrite Exists_exists. exists (rule.impl concls hyps0).
+          split; [ exact Hin | ].
+          apply rule.interp_impl with (ctx := ctx); assumption.
+        * rewrite Forall_map in IH |- *. rewrite Forall_forall in IH |- *.
+          intros nf0 Hnf0.
+          (* the premise's relation is one of the rule's hypothesis relations *)
+          assert (Hfree0 : fact_res_free nf0).
+          { rewrite Forall_forall in Hhyps.
+            edestruct Forall2_In_r as [c [Hc Hcin]]; [ exact Hh | exact Hnf0 | ].
+            pose proof (Hhyps _ Hcin) as Hcf.
+            destruct Hc as [Hrel _]. unfold clause_res_free in Hcf.
+            unfold fact_res_free. rewrite <- Hrel. exact Hcf. }
+          exact (IH _ Hnf0 Hfree0).
+      + (* a result rule: its conclusion is a result fact, which this is not *)
+        exfalso. rewrite Forall_forall in Hextra. pose proof (Hextra _ Hin) as Hcr.
+        destruct rl as [concls hyps0 | ]; [ | contradiction ].
+        inversion Hi as [concls' hyps' ctx nf' fs Hconcl Hh Heq1 Heq2 | ]; subst.
+        rewrite Exists_exists in Hconcl. destruct Hconcl as [c [Hcin Hc]].
+        cbn [concludes_res] in Hcr.
+        rewrite Forall_forall in Hcr. pose proof (Hcr _ Hcin) as Hcres.
+        destruct Hc as [Hrel _]. apply Hcres.
+        unfold clause_res_free. rewrite Hrel. exact Hfree.
   Qed.
 End WithContext'.

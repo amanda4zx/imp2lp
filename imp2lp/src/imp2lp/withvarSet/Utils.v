@@ -87,3 +87,13 @@ Lemma In_apply_with_idx_intro : forall A B (f : nat -> A -> list B) l i a x,
     In x (f i a) ->
     In x (apply_with_idx f l).
 Proof. intros. eapply In_apply_with_idx_intro'; eassumption. Qed.
+
+(* An element of the right-hand list of a [Forall2] comes from some element of
+   the left-hand one *)
+Lemma Forall2_In_r : forall A B (R : A -> B -> Prop) l1 l2 y,
+    Forall2 R l1 l2 -> In y l2 -> exists x, R x y /\ In x l1.
+Proof.
+  induction 1; cbn; intros Hin; [ contradiction | ].
+  destruct Hin as [ <- | Hin ]; [ eauto | ].
+  destruct (IHForall2 Hin) as [x' [Hx Hin']]. eauto.
+Qed.

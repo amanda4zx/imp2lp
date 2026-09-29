@@ -430,6 +430,64 @@ Section WithContext'.
           eapply glob_aux_disj. etransitivity; [ exact Hcrel | exact Hrel ].
   Qed.
 
+  (* ===== Nothing this stage emits mentions a result relation ===== *)
+
+  Lemma lower_clause_res_free : forall b x c, clause_res_free (lower_clause b x c).
+  Proof.
+    intros b x c. unfold clause_res_free, lower_clause.
+    cbn [mk_clause' clause.rel]. destruct (clause.rel c); cbn [lower_rel]; exact I.
+  Qed.
+
+  Lemma lower_init_clause_res_free : forall c, clause_res_free (lower_init_clause c).
+  Proof.
+    intros c. unfold clause_res_free, lower_init_clause.
+    cbn [mk_clause' clause.rel]. destruct (clause.rel c); cbn [lower_rel]; exact I.
+  Qed.
+
+  (* Nothing the first stage emits mentions a result relation *)
+  Lemma lower_dprog_core_res_free : forall var_ar pr,
+      Forall rule_res_free (lower_dprog_core var_ar pr).
+  Proof.
+    intros var_ar pr. rewrite Forall_forall. intros rl Hin.
+    apply in_lower_dprog_core in Hin.
+    destruct Hin as [ [rl0 [_ ->]] | [b [blk [_ Hcases]]] ].
+    - (* an initial-store or program-counter rule *)
+      destruct rl0 as [concls hyps | ]; cbn [lower_init_rule].
+      + destruct concls as [ | c [ | ] ]; destruct hyps;
+          cbn [rule_res_free]; split; try apply Forall_nil.
+        apply Forall_cons; [ apply lower_init_clause_res_free | apply Forall_nil ].
+      + cbn [rule_res_free]. split; apply Forall_nil.
+    - destruct Hcases as [ Hasgn | [ Hmut | Hflow ] ].
+      + (* a rule of an assignment's module *)
+        destruct Hasgn as [x [n [m [rl0 [_ [_ [_ ->]]]]]]].
+        destruct rl0 as [concls hyps | ]; cbn [lower_rule rule_res_free].
+        * split; rewrite Forall_map; rewrite Forall_forall;
+            intros c _; apply lower_clause_res_free.
+        * split; apply Forall_nil.
+      + (* the store-update rule *)
+        destruct Hmut as [x [n [_ ->]]].
+        cbn [mk_mut_update_rule rule_res_free]. split.
+        * apply Forall_cons; [ exact I | apply Forall_nil ].
+        * apply Forall_cons; [ exact I | ].
+          apply Forall_cons; [ exact I | apply Forall_nil ].
+      + (* a control-flow rule *)
+        destruct (dblock_fl blk) as [ k | q k1 k2 | ]; cbn [lower_flow] in Hflow.
+        * destruct Hflow as [ <- | [] ]. cbn [rule_res_free]. split.
+          -- apply Forall_cons; [ exact I | apply Forall_nil ].
+          -- apply Forall_cons; [ exact I | apply Forall_nil ].
+        * apply in_app_or in Hflow. destruct Hflow as [Hflow | Hflow].
+          -- apply in_map_iff in Hflow. destruct Hflow as [rl0 [<- _]].
+             destruct rl0 as [concls hyps | ]; cbn [lower_rule rule_res_free].
+             ++ split; rewrite Forall_map; rewrite Forall_forall;
+                  intros c _; apply lower_clause_res_free.
+             ++ split; apply Forall_nil.
+          -- destruct Hflow as [ <- | [ <- | [] ] ]; cbn [rule_res_free]; split;
+               repeat (apply Forall_cons; [ exact I | ]); apply Forall_nil.
+        * destruct Hflow as [ <- | [] ]. cbn [rule_res_free]. split.
+          -- apply Forall_cons; [ exact I | apply Forall_nil ].
+          -- apply Forall_cons; [ exact I | apply Forall_nil ].
+  Qed.
+
   Section WithIRContext.
     Context {context : map.map dvar dvalue} {context_ok : map.ok context}.
 
