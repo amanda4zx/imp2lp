@@ -1,5 +1,5 @@
 From Stdlib Require Import ZArith String List Sorted Permutation.
-Require Import coqutil.Word.Interface coqutil.Word.Properties coqutil.Datatypes.List coqutil.Datatypes.Result.
+Require Import coqutil.Datatypes.List coqutil.Datatypes.Result.
 Require Import Std.Sorting.Mergesort.
 
 Section WithWord.

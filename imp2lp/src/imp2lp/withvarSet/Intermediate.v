@@ -1,6 +1,7 @@
 From Stdlib Require Import String List ZArith.
-From coqutil Require Import Map.Interface.
+From coqutil Require Import Map.Interface Eqb.
 From Datalog Require Import Pftree Datalog.
+From Datalog.Util Require Import Eqb.
 
 Import ListNotations.
 
@@ -95,6 +96,71 @@ Definition interp_fn (f : fn) (l : list dvalue) : option dvalue :=
 (* No aggregation *)
 Definition aggregator := Empty_set.
 
+(* Boolean equalities, which the Datalog framework requires of each parameter.
+   Each one is registered so that the schemes for the types nesting it reuse it. *)
+#[local] Instance Z_eqb : Eqb Z := Z.eqb.
+#[local] Instance Z_eqb_ok : Eqb_ok Z_eqb.
+Proof.
+  intros a b. unfold eqb, Z_eqb.
+  destruct (Z.eqb_spec a b); auto.
+Qed.
+#[local] Register Scheme Z_eqb as beq for Z.
+#[local] Register Scheme string_Eqb as beq for string.
+
+Scheme Boolean Equality for global_rel.
+#[export] Instance global_rel_eqb : Eqb global_rel := global_rel_beq.
+#[export] Instance global_rel_eqb_ok : Eqb_ok global_rel_eqb.
+Proof. eqb_ok. Qed.
+Register Scheme global_rel_eqb as beq for global_rel.
+
+Scheme Boolean Equality for rel.
+#[export] Instance rel_eqb : Eqb rel := rel_beq.
+#[export] Instance rel_eqb_ok : Eqb_ok rel_eqb.
+Proof. eqb_ok. Qed.
+Register Scheme rel_eqb as beq for rel.
+
+Scheme Boolean Equality for dvar.
+#[export] Instance dvar_eqb : Eqb dvar := dvar_beq.
+#[export] Instance dvar_eqb_ok : Eqb_ok dvar_eqb.
+Proof. eqb_ok. Qed.
+Register Scheme dvar_eqb as beq for dvar.
+
+Scheme Boolean Equality for Bfn.
+#[export] Instance Bfn_eqb : Eqb Bfn := Bfn_beq.
+#[export] Instance Bfn_eqb_ok : Eqb_ok Bfn_eqb.
+Proof. eqb_ok. Qed.
+Register Scheme Bfn_eqb as beq for Bfn.
+
+Scheme Boolean Equality for Zfn.
+#[export] Instance Zfn_eqb : Eqb Zfn := Zfn_beq.
+#[export] Instance Zfn_eqb_ok : Eqb_ok Zfn_eqb.
+Proof. eqb_ok. Qed.
+Register Scheme Zfn_eqb as beq for Zfn.
+
+Scheme Boolean Equality for Nfn.
+#[export] Instance Nfn_eqb : Eqb Nfn := Nfn_beq.
+#[export] Instance Nfn_eqb_ok : Eqb_ok Nfn_eqb.
+Proof. eqb_ok. Qed.
+Register Scheme Nfn_eqb as beq for Nfn.
+
+Scheme Boolean Equality for Sfn.
+#[export] Instance Sfn_eqb : Eqb Sfn := Sfn_beq.
+#[export] Instance Sfn_eqb_ok : Eqb_ok Sfn_eqb.
+Proof. eqb_ok. Qed.
+Register Scheme Sfn_eqb as beq for Sfn.
+
+Scheme Boolean Equality for fn.
+#[export] Instance fn_eqb : Eqb fn := fn_beq.
+#[export] Instance fn_eqb_ok : Eqb_ok fn_eqb.
+Proof. eqb_ok. Qed.
+Register Scheme fn_eqb as beq for fn.
+
+Scheme Boolean Equality for dvalue.
+#[export] Instance dvalue_eqb : Eqb dvalue := dvalue_beq.
+#[export] Instance dvalue_eqb_ok : Eqb_ok dvalue_eqb.
+Proof. eqb_ok. Qed.
+Register Scheme dvalue_eqb as beq for dvalue.
+
 #[export] Instance ir_relT : relT := rel.
 #[export] Instance ir_exprvarT : exprvarT := dvar.
 #[export] Instance ir_fnT : fnT := fn.
@@ -109,6 +175,7 @@ Definition aggregator := Empty_set.
 
 Section WithContext.
   Context {context : map.map dvar dvalue} {context_ok : map.ok context}.
+  Context {value_set : map.map (list dvalue) unit} {value_set_ok : map.ok value_set}.
 
   #[export] Instance ir_params : datalog_params (_rel := rel) := {}.
 

@@ -74,6 +74,7 @@ Definition eq_fn (t : type) : fn :=
 
 Section WithMap.
   Context {context : map.map dvar dvalue} {context_ok : map.ok context}.
+  Context {value_set : map.map (list dvalue) unit} {value_set_ok : map.ok value_set}.
   Context {tenv : map.map String.string type} {tenv_ok : map.ok tenv}.
   Context {venv : map.map String.string Value.value} {venv_ok : map.ok venv}.
 

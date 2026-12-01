@@ -1,7 +1,8 @@
 From imp2lp.withvarSet Require Import Intermediate Utils.
 From Stdlib Require Import List String ZArith.
 From Datalog Require Import Pftree Datalog.
-From coqutil Require Import Map.Interface.
+From coqutil Require Import Map.Interface Eqb.
+From Datalog.Util Require Import Eqb.
 
 Import ListNotations.
 
@@ -44,14 +45,27 @@ Defined.
 Definition ir_expr := @expr.expr dvar fn.
 Definition ir_clause := @clause.clause Intermediate.rel dvar fn.
 Definition ir_rule := @rule.rule Intermediate.rel dvar fn aggregator.
-Definition ir_fact := @fact.fact Intermediate.rel dvalue.
+Definition ir_fact {value_set : map.map (list dvalue) unit} :=
+  @fact.fact Intermediate.rel dvalue _ value_set.
 Definition ir_normal_fact := @normal_fact.normal_fact Intermediate.rel dvalue.
+
+#[local] Register Scheme eqb_option as beq for option.
+Scheme Boolean Equality for rel'.
+#[export] Instance rel'_eqb : Eqb rel' := rel'_beq.
+#[export] Instance rel'_eqb_ok : Eqb_ok rel'_eqb.
+Proof. eqb_ok. Qed.
+
+Scheme Boolean Equality for var'.
+#[export] Instance var'_eqb : Eqb var' := var'_beq.
+#[export] Instance var'_eqb_ok : Eqb_ok var'_eqb.
+Proof. eqb_ok. Qed.
 
 #[export] Instance tgt_relT : relT := rel'.
 #[export] Instance tgt_exprvarT : exprvarT := var'.
 
 Section WithContext'.
   Context {context' : map.map var' dvalue} {context'_ok : map.ok context'}.
+  Context {value_set : map.map (list dvalue) unit} {value_set_ok : map.ok value_set}.
   #[export] Instance tgt_params : datalog_params (_rel := rel') (_exprvar := var') := {}.
 
   Definition mk_clause' (R : rel') (args : list expr) : clause :=

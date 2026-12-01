@@ -19,6 +19,7 @@ Import ListNotations.
 
 Section WithContext'.
   Context {context' : map.map var' dvalue} {context'_ok : map.ok context'}.
+  Context {value_set : map.map (list dvalue) unit} {value_set_ok : map.ok value_set}.
 
 
   (* ===== Lowering rules ===== *)
