@@ -222,6 +222,7 @@ Section __.
     intros x Hx. invert Hx. 1: auto. eapply H2. 1,2: eassumption.
     clear -H0 self. induction H0; eauto.
   Qed.
+  Register Scheme pftree_ind as ind_nodep for pftree.
 
   Lemma pftree_trans {U : Type} P (x : U) Q :
     pftree P (pftree P Q) x ->
@@ -519,6 +520,7 @@ Section __.
       + apply H0. clear -IHn He. induction args; [constructor|].
         simpl in *. constructor; [|apply IHargs; lia]. apply IHn. lia.
   Qed.
+  Register Scheme expr_ind as ind_nodep for expr.
 
   Lemma interp_expr_subst_more s s' v e :
     map.extends s' s ->

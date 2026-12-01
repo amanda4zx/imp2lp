@@ -53,6 +53,7 @@ Section WithWord.
       | VSet l => f_set l (list_value_ind value_ind l)
       end.
   End ValueInd.
+  Register Scheme value_ind as ind_nodep for value.
 
   Set Elimination Schemes.
 

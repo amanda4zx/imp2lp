@@ -92,6 +92,7 @@ Section WithContext.
             (interp_dexpr_args_ind interp_dexpr_ind args args' Hargs)
       end.
   End interp_dexpr_ind.
+  Register Scheme interp_dexpr_ind as ind_nodep for interp_dexpr.
 
   Lemma interp_dexpr_unique : forall ctx e v v',
       interp_dexpr ctx e v ->
@@ -180,6 +181,7 @@ Section WithContext.
         mkpftree _ x l Hxl Hl => f_mkpftree x l Hxl Hl (pftree_list_ind pftree_ind Hl)
       end.
   End pftree_ind.
+  Register Scheme pftree_ind as ind_nodep for pftree.
 
   (*semantics of programs*)
   Definition prog_impl_fact (p : list rule) : rel * list obj -> Prop :=
