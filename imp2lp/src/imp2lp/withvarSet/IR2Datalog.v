@@ -2,6 +2,7 @@ From imp2lp.withvarSet Require Import Intermediate Utils TargetLang.
 From Stdlib Require Import List String ZArith Lia.
 From Datalog Require Import Pftree Datalog.
 From coqutil Require Import Map.Interface.
+From imp2lp Require Value.
 
 Import ListNotations.
 
@@ -18,6 +19,7 @@ Import ListNotations.
 
 
 Section WithContext'.
+  Context {W : Value.Width}.
   Context {context' : map.map var' dvalue} {context'_ok : map.ok context'}.
   Context {value_set : map.map (list dvalue) unit} {value_set_ok : map.ok value_set}.
 
@@ -650,7 +652,7 @@ Section WithContext'.
         [ | cbn in Hex; inversion Hex ].
       destruct (normal_fact.rel nf) as [ g | b x0 a | y ] eqn:Erel;
         [ exact I | | exact I ].
-      destruct (normal_fact.args nf) as [ | [ t | | | ] vs ] eqn:Eargs; try exact I.
+      destruct (normal_fact.args nf) as [ | [ t | | | | ] vs ] eqn:Eargs; try exact I.
       destruct (module_of pr b x0) as [ m | ] eqn:Emod; [ | exact I ].
       (* find the module rule that concluded this fact *)
       rewrite Exists_exists in Hex. destruct Hex as [rl [Hin Hi]].

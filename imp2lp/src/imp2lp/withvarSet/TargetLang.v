@@ -3,6 +3,7 @@ From Stdlib Require Import List String ZArith.
 From Datalog Require Import Pftree Datalog.
 From coqutil Require Import Map.Interface Eqb.
 From Datalog.Util Require Import Eqb.
+From imp2lp Require Value.
 
 Import ListNotations.
 
@@ -40,6 +41,9 @@ Definition dvar_eq_dec : forall x y : dvar, {x = y} + {x <> y}.
 Proof.
   decide equality; auto using String.string_dec, PeanoNat.Nat.eq_dec.
 Defined.
+
+Section WithWidth.
+  Context {W : Value.Width}.
 
 (* The IR's types, named before the target instances shadow the abbreviations *)
 Definition ir_expr := @expr.expr dvar fn.
@@ -311,3 +315,4 @@ Section WithContext'.
         unfold clause_res_free. rewrite Hrel. exact Hfree.
   Qed.
 End WithContext'.
+End WithWidth.

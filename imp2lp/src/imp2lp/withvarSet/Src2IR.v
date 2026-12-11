@@ -1,6 +1,6 @@
 From imp2lp.withvarSet Require Import SrcLang Intermediate Utils.
 From imp2lp Require Import MyTactics Value.
-From Stdlib Require Import List String ZArith Lia.
+From Stdlib Require Import List String ZArith Lia Zmod.
 From Datalog Require Import Pftree Datalog.
 From coqutil Require Import Map.Interface Tactics.case_match Result.
 
@@ -11,6 +11,9 @@ Import ListNotations.
    The correctness criteria are stated as [Prop]-valued definitions, so that
    Rocq type-checks them before anything is proved about them; [lower_cfg_sound]
    and [lower_cfg_complete], at the end of this file, are the proofs. *)
+
+Section WithWidth.
+  Context {W : Width}.
 
 Definition mk_clause (R : rel) (args : list expr) : clause :=
   {| clause.rel := R; clause.args := args |}.
@@ -35,6 +38,7 @@ Fixpoint lower_aexpr (e : SrcLang.aexpr) : expr * list clause :=
         [ mk_clause (glob_rel (mut_rel x)) [ expr.var (mut_var x) ] ])
   | ABool b => (expr.app (fnB (fn_BLit b)) [], [])
   | AInt z => (expr.app (fnZ (fn_ZLit z)) [], [])
+  | AWord z => (expr.app (fnW (fn_WLit (Zmod.of_Z _ z))) [], [])
   | AString s => (expr.app (fnS (fn_SLit s)) [], [])
   | ANot a =>
       let '(a', hyps) := lower_aexpr a in
@@ -47,6 +51,30 @@ Fixpoint lower_aexpr (e : SrcLang.aexpr) : expr * list clause :=
       let '(a1', hyps1) := lower_aexpr a1 in
       let '(a2', hyps2) := lower_aexpr a2 in
       (expr.app (fnZ fn_Plus) [a1'; a2'], hyps1 ++ hyps2)
+  | AWAdd a1 a2 =>
+      let '(a1', hyps1) := lower_aexpr a1 in
+      let '(a2', hyps2) := lower_aexpr a2 in
+      (expr.app (fnW fn_WAdd) [a1'; a2'], hyps1 ++ hyps2)
+  | AWSub a1 a2 =>
+      let '(a1', hyps1) := lower_aexpr a1 in
+      let '(a2', hyps2) := lower_aexpr a2 in
+      (expr.app (fnW fn_WSub) [a1'; a2'], hyps1 ++ hyps2)
+  | AWMul a1 a2 =>
+      let '(a1', hyps1) := lower_aexpr a1 in
+      let '(a2', hyps2) := lower_aexpr a2 in
+      (expr.app (fnW fn_WMul) [a1'; a2'], hyps1 ++ hyps2)
+  | AWAnd a1 a2 =>
+      let '(a1', hyps1) := lower_aexpr a1 in
+      let '(a2', hyps2) := lower_aexpr a2 in
+      (expr.app (fnW fn_WAnd) [a1'; a2'], hyps1 ++ hyps2)
+  | AWOr a1 a2 =>
+      let '(a1', hyps1) := lower_aexpr a1 in
+      let '(a2', hyps2) := lower_aexpr a2 in
+      (expr.app (fnW fn_WOr) [a1'; a2'], hyps1 ++ hyps2)
+  | AWXor a1 a2 =>
+      let '(a1', hyps1) := lower_aexpr a1 in
+      let '(a2', hyps2) := lower_aexpr a2 in
+      (expr.app (fnW fn_WXor) [a1'; a2'], hyps1 ++ hyps2)
   | AStringConcat a1 a2 =>
       let '(a1', hyps1) := lower_aexpr a1 in
       let '(a2', hyps2) := lower_aexpr a2 in
@@ -69,6 +97,7 @@ Definition eq_fn (t : type) : fn :=
   match t with
   | TBool => fnB fn_EqB
   | TString => fnB fn_EqS
+  | TWord => fnB fn_EqW
   | _ => fnB fn_EqZ
   end.
 
@@ -89,6 +118,8 @@ Section WithMap.
                   end
       | ABool _ | ANot _ | AAnd _ _ => TBool
       | AInt _ | APlus _ _ | AStringLength _ => TInt
+      | AWord _ | AWAdd _ _ | AWSub _ _ | AWMul _ _
+      | AWAnd _ _ | AWOr _ _ | AWXor _ _ => TWord
       | AString _ | AStringConcat _ _ => TString
       | AAccess x attr =>
           match map.get Genv x with
@@ -139,6 +170,10 @@ Section WithMap.
           let '(a1', hyps1) := lower_aexpr a1 in
           let '(a2', hyps2) := lower_aexpr a2 in
           (expr.app (fnB fn_LtZ) [a1'; a2'], hyps1 ++ hyps2)
+      | PWLtu a1 a2 =>
+          let '(a1', hyps1) := lower_aexpr a1 in
+          let '(a2', hyps2) := lower_aexpr a2 in
+          (expr.app (fnB fn_LtW) [a1'; a2'], hyps1 ++ hyps2)
       | PEq a1 a2 =>
           let '(a1', hyps1) := lower_aexpr a1 in
           let '(a2', hyps2) := lower_aexpr a2 in
@@ -147,7 +182,7 @@ Section WithMap.
 
     Fixpoint args_of_type (t : type) : list string :=
       match t with
-      | TInt | TBool | TString => [""%string]
+      | TInt | TWord | TBool | TString => [""%string]
       | TRecord l => map fst l
       | TSet t => args_of_type t
       end.
@@ -265,6 +300,7 @@ Section WithMap.
     Definition lower_atomic_value_reified (v : Value.value) : list expr :=
       match v with
       | VInt n => [ expr.app (fnZ (fn_ZLit n)) [] ]
+      | VWord w => [ expr.app (fnW (fn_WLit w)) [] ]
       | VBool b => [ expr.app (fnB (fn_BLit b)) [] ]
       | VString s => [ expr.app (fnS (fn_SLit s)) [] ]
       | _ => []
@@ -272,7 +308,7 @@ Section WithMap.
 
     Fixpoint lower_value_reified (v : Value.value) : list (list expr) :=
       match v with
-      | VInt _ | VBool _ | VString _ => [ lower_atomic_value_reified v ]
+      | VInt _ | VWord _ | VBool _ | VString _ => [ lower_atomic_value_reified v ]
       | VRecord l => [ flat_map lower_atomic_value_reified (map snd l) ]
       | VList l | VSet l => flat_map lower_value_reified l
       end.
@@ -300,13 +336,14 @@ Section WithMap.
     match v with
     | VBool b => [ DVBool b ]
     | VInt n => [ DVInt n ]
+    | VWord w => [ DVWord w ]
     | VString s => [ DVString s ]
     | _ => []
     end.
 
   Fixpoint lower_value (v : Value.value) : list (list dvalue) :=
     match v with
-    | VBool _ | VInt _ | VString _ => [ lower_atomic_value v ]
+    | VBool _ | VInt _ | VWord _ | VString _ => [ lower_atomic_value v ]
     | VRecord l => [ flat_map lower_atomic_value (map snd l) ]
     | VList l | VSet l => flat_map lower_value l
     end.
@@ -839,7 +876,7 @@ Section WithMap.
   Proof.
     intros ctx v. induction v using Value.value_ind;
       cbn [lower_value lower_value_reified].
-    1-3: constructor; [ | constructor ];
+    1-4: constructor; [ | constructor ];
       eexists; split; [ left; reflexivity | apply interp_atomic_reified ].
     2: { constructor; [ | constructor ].
          eexists; split; [ left; reflexivity | apply interp_record_reified ]. }
@@ -858,7 +895,7 @@ Section WithMap.
   Proof.
     intros ctx v. induction v using Value.value_ind;
       cbn [lower_value lower_value_reified]; intros es' vs Hes' Hint.
-    1-3: destruct Hes' as [ <- | [] ];
+    1-4: destruct Hes' as [ <- | [] ];
       rewrite (Forall2_interp_det _ _ _ _ Hint (interp_atomic_reified ctx _));
       left; reflexivity.
     2: { destruct Hes' as [ <- | [] ].
@@ -1005,6 +1042,7 @@ Section WithMap.
   Definition atomic_dvalue (v : Value.value) : dvalue :=
     match v with
     | VInt z => DVInt z
+    | VWord w => DVWord w
     | VBool b => DVBool b
     | VString s => DVString s
     | _ => DVNat 0
@@ -1216,6 +1254,9 @@ Section WithMap.
   Lemma type_of_value_int : forall v, type_of_value v TInt -> exists z, v = VInt z.
   Proof. inversion 1; eauto. Qed.
 
+  Lemma type_of_value_word : forall v, type_of_value v TWord -> exists w, v = VWord w.
+  Proof. inversion 1; eauto. Qed.
+
   Lemma type_of_value_string : forall v, type_of_value v TString -> exists s, v = VString s.
   Proof. inversion 1; eauto. Qed.
 
@@ -1233,6 +1274,7 @@ Section WithMap.
   Ltac atomic_value_of H :=
     first [ apply type_of_value_bool in H
           | apply type_of_value_int in H
+          | apply type_of_value_word in H
           | apply type_of_value_string in H ];
     let w := fresh "w" in
     let Hw := fresh "Hw" in
@@ -1254,6 +1296,7 @@ Section WithMap.
       eapply lower_atomic_value_eq; eassumption.
     - (* ABool *) econstructor; [ apply Forall2_nil | reflexivity ].
     - (* AInt *) econstructor; [ apply Forall2_nil | reflexivity ].
+    - (* AWord *) econstructor; [ apply Forall2_nil | reflexivity ].
     - (* AString *) econstructor; [ apply Forall2_nil | reflexivity ].
     - (* ANot *)
       pose proof (aexpr_type_sound _ _ _ _ Hty Hsig Hgenv g_str env Hstr Henv) as Hv.
@@ -1276,6 +1319,84 @@ Section WithMap.
         apply Forall2_nil. }
       reflexivity.
     - (* APlus *)
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1.
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2.
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in IHHty1, IHHty2 |- *.
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)).
+      cbn [fst snd].
+      econstructor.
+      { apply Forall2_cons; [ exact IHHty1 | ].
+        apply Forall2_cons; [ exact IHHty2 | ].
+        apply Forall2_nil. }
+      reflexivity.
+    - (* AWAdd *)
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1.
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2.
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in IHHty1, IHHty2 |- *.
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)).
+      cbn [fst snd].
+      econstructor.
+      { apply Forall2_cons; [ exact IHHty1 | ].
+        apply Forall2_cons; [ exact IHHty2 | ].
+        apply Forall2_nil. }
+      reflexivity.
+    - (* AWSub *)
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1.
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2.
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in IHHty1, IHHty2 |- *.
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)).
+      cbn [fst snd].
+      econstructor.
+      { apply Forall2_cons; [ exact IHHty1 | ].
+        apply Forall2_cons; [ exact IHHty2 | ].
+        apply Forall2_nil. }
+      reflexivity.
+    - (* AWMul *)
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1.
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2.
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in IHHty1, IHHty2 |- *.
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)).
+      cbn [fst snd].
+      econstructor.
+      { apply Forall2_cons; [ exact IHHty1 | ].
+        apply Forall2_cons; [ exact IHHty2 | ].
+        apply Forall2_nil. }
+      reflexivity.
+    - (* AWAnd *)
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1.
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2.
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in IHHty1, IHHty2 |- *.
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)).
+      cbn [fst snd].
+      econstructor.
+      { apply Forall2_cons; [ exact IHHty1 | ].
+        apply Forall2_cons; [ exact IHHty2 | ].
+        apply Forall2_nil. }
+      reflexivity.
+    - (* AWOr *)
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1.
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2.
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in IHHty1, IHHty2 |- *.
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)).
+      cbn [fst snd].
+      econstructor.
+      { apply Forall2_cons; [ exact IHHty1 | ].
+        apply Forall2_cons; [ exact IHHty2 | ].
+        apply Forall2_nil. }
+      reflexivity.
+    - (* AWXor *)
       pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1.
       pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2.
       atomic_value_of Hv1. atomic_value_of Hv2.
@@ -1368,6 +1489,30 @@ Section WithMap.
       rewrite (surjective_pairing (lower_aexpr e1)),
         (surjective_pairing (lower_aexpr e2)); cbn [snd].
       rewrite Forall_app. split; assumption.
+    - (* AWAdd *)
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
+    - (* AWSub *)
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
+    - (* AWMul *)
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
+    - (* AWAnd *)
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
+    - (* AWOr *)
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
+    - (* AWXor *)
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
     - (* AStringConcat *)
       rewrite (surjective_pairing (lower_aexpr e1)),
         (surjective_pairing (lower_aexpr e2)); cbn [snd].
@@ -1412,6 +1557,9 @@ Section WithMap.
     - (* AInt *)
       apply interp_app_inv in Hint. destruct Hint as [ws [Hws Hfn]].
       inversion Hws; subst. cbn in Hfn. injection Hfn as <-. reflexivity.
+    - (* AWord *)
+      apply interp_app_inv in Hint. destruct Hint as [ws [Hws Hfn]].
+      inversion Hws; subst. cbn in Hfn. injection Hfn as <-. reflexivity.
     - (* AString *)
       apply interp_app_inv in Hint. destruct Hint as [ws [Hws Hfn]].
       inversion Hws; subst. cbn in Hfn. injection Hfn as <-. reflexivity.
@@ -1436,6 +1584,72 @@ Section WithMap.
       atomic_value_of Hv1. atomic_value_of Hv2.
       cbn [atomic_dvalue] in Hfn |- *. cbn in Hfn. injection Hfn as <-. reflexivity.
     - (* APlus *)
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)) in Hc, Hint.
+      cbn [fst snd] in Hc, Hint. rewrite Forall_app in Hc. destruct Hc as [Hc1 Hc2].
+      apply interp_app_inv in Hint. destruct Hint as [ws [Hws Hfn]].
+      apply Forall2_pair_inv in Hws. destruct Hws as [w1 [w2 [-> [Hw1 Hw2]]]].
+      specialize (IHHty1 _ Hc1 Hw1). specialize (IHHty2 _ Hc2 Hw2). subst w1 w2.
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1.
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2.
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in Hfn |- *. cbn in Hfn. injection Hfn as <-. reflexivity.
+    - (* AWAdd *)
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)) in Hc, Hint.
+      cbn [fst snd] in Hc, Hint. rewrite Forall_app in Hc. destruct Hc as [Hc1 Hc2].
+      apply interp_app_inv in Hint. destruct Hint as [ws [Hws Hfn]].
+      apply Forall2_pair_inv in Hws. destruct Hws as [w1 [w2 [-> [Hw1 Hw2]]]].
+      specialize (IHHty1 _ Hc1 Hw1). specialize (IHHty2 _ Hc2 Hw2). subst w1 w2.
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1.
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2.
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in Hfn |- *. cbn in Hfn. injection Hfn as <-. reflexivity.
+    - (* AWSub *)
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)) in Hc, Hint.
+      cbn [fst snd] in Hc, Hint. rewrite Forall_app in Hc. destruct Hc as [Hc1 Hc2].
+      apply interp_app_inv in Hint. destruct Hint as [ws [Hws Hfn]].
+      apply Forall2_pair_inv in Hws. destruct Hws as [w1 [w2 [-> [Hw1 Hw2]]]].
+      specialize (IHHty1 _ Hc1 Hw1). specialize (IHHty2 _ Hc2 Hw2). subst w1 w2.
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1.
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2.
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in Hfn |- *. cbn in Hfn. injection Hfn as <-. reflexivity.
+    - (* AWMul *)
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)) in Hc, Hint.
+      cbn [fst snd] in Hc, Hint. rewrite Forall_app in Hc. destruct Hc as [Hc1 Hc2].
+      apply interp_app_inv in Hint. destruct Hint as [ws [Hws Hfn]].
+      apply Forall2_pair_inv in Hws. destruct Hws as [w1 [w2 [-> [Hw1 Hw2]]]].
+      specialize (IHHty1 _ Hc1 Hw1). specialize (IHHty2 _ Hc2 Hw2). subst w1 w2.
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1.
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2.
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in Hfn |- *. cbn in Hfn. injection Hfn as <-. reflexivity.
+    - (* AWAnd *)
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)) in Hc, Hint.
+      cbn [fst snd] in Hc, Hint. rewrite Forall_app in Hc. destruct Hc as [Hc1 Hc2].
+      apply interp_app_inv in Hint. destruct Hint as [ws [Hws Hfn]].
+      apply Forall2_pair_inv in Hws. destruct Hws as [w1 [w2 [-> [Hw1 Hw2]]]].
+      specialize (IHHty1 _ Hc1 Hw1). specialize (IHHty2 _ Hc2 Hw2). subst w1 w2.
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1.
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2.
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in Hfn |- *. cbn in Hfn. injection Hfn as <-. reflexivity.
+    - (* AWOr *)
+      rewrite (surjective_pairing (lower_aexpr e1)),
+        (surjective_pairing (lower_aexpr e2)) in Hc, Hint.
+      cbn [fst snd] in Hc, Hint. rewrite Forall_app in Hc. destruct Hc as [Hc1 Hc2].
+      apply interp_app_inv in Hint. destruct Hint as [ws [Hws Hfn]].
+      apply Forall2_pair_inv in Hws. destruct Hws as [w1 [w2 [-> [Hw1 Hw2]]]].
+      specialize (IHHty1 _ Hc1 Hw1). specialize (IHHty2 _ Hc2 Hw2). subst w1 w2.
+      pose proof (aexpr_type_sound _ _ _ _ Hty1 Hsig Hgenv g_str env Hstr Henv) as Hv1.
+      pose proof (aexpr_type_sound _ _ _ _ Hty2 Hsig Hgenv g_str env Hstr Henv) as Hv2.
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in Hfn |- *. cbn in Hfn. injection Hfn as <-. reflexivity.
+    - (* AWXor *)
       rewrite (surjective_pairing (lower_aexpr e1)),
         (surjective_pairing (lower_aexpr e2)) in Hc, Hint.
       cbn [fst snd] in Hc, Hint. rewrite Forall_app in Hc. destruct Hc as [Hc1 Hc2].
@@ -1497,6 +1711,14 @@ Section WithMap.
     - intros H. injection H as ->. apply Z.eqb_refl.
   Qed.
 
+  Lemma value_eqb_word : forall w1 w2,
+      value_eqb (VWord w1) (VWord w2) = Zmod.eqb w1 w2.
+  Proof.
+    intros. apply value_eqb_spec_eq. split.
+    - intros H. apply Zmod.eqb_eq in H. subst. reflexivity.
+    - intros H. injection H as ->. apply Zmod.eqb_refl.
+  Qed.
+
   Lemma value_eqb_bool : forall b1 b2, value_eqb (VBool b1) (VBool b2) = Bool.eqb b1 b2.
   Proof.
     intros. apply value_eqb_spec_eq. split.
@@ -1539,7 +1761,7 @@ Section WithMap.
         (DVBool (interp_pexpr g_str env p)).
   Proof.
     intros g_sig Genv Genv' p g_str env ctx Hty Hext Hsig Hgenv Hstr Henv Hms Hme.
-    destruct Hty as [ e1 e2 Hty1 Hty2 | e1 e2 t Hty1 Hty2 ];
+    destruct Hty as [ e1 e2 Hty1 Hty2 | e1 e2 Hty1 Hty2 | e1 e2 t Hty1 Hty2 ];
       pose proof (lower_aexpr_complete _ _ _ _ _ _ _ Hty1 Hsig Hgenv Hstr Henv Hms Hme)
         as Hi1;
       pose proof (lower_aexpr_complete _ _ _ _ _ _ _ Hty2 Hsig Hgenv Hstr Henv Hms Hme)
@@ -1551,6 +1773,14 @@ Section WithMap.
         (surjective_pairing (lower_aexpr e2));
       cbn [fst snd].
     - (* PLt *)
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in Hi1, Hi2.
+      econstructor.
+      { apply Forall2_cons; [ exact Hi1 | ].
+        apply Forall2_cons; [ exact Hi2 | ].
+        apply Forall2_nil. }
+      reflexivity.
+    - (* PWLtu *)
       atomic_value_of Hv1. atomic_value_of Hv2.
       cbn [atomic_dvalue] in Hi1, Hi2.
       econstructor.
@@ -1572,6 +1802,8 @@ Section WithMap.
       + cbn [eq_fn interp_fn interp_Bfn option_map].
         rewrite value_eqb_int. reflexivity.
       + cbn [eq_fn interp_fn interp_Bfn option_map].
+        rewrite value_eqb_word. reflexivity.
+      + cbn [eq_fn interp_fn interp_Bfn option_map].
         rewrite value_eqb_bool. reflexivity.
       + cbn [eq_fn interp_fn interp_Bfn option_map].
         rewrite value_eqb_string. reflexivity.
@@ -1586,7 +1818,7 @@ Section WithMap.
   Proof.
     intros g_sig Genv Genv' p g_str ctx db Hty Hstr Hms Hdb.
     unfold clauses_hold in *.
-    destruct Hty as [ e1 e2 Hty1 Hty2 | e1 e2 t Hty1 Hty2 ];
+    destruct Hty as [ e1 e2 Hty1 Hty2 | e1 e2 Hty1 Hty2 | e1 e2 t Hty1 Hty2 ];
       pose proof (lower_aexpr_hyps_complete _ _ _ _ _ _ _ Hty1 Hstr Hms Hdb) as Hc1;
       pose proof (lower_aexpr_hyps_complete _ _ _ _ _ _ _ Hty2 Hstr Hms Hdb) as Hc2;
       unfold clauses_hold in Hc1, Hc2;
@@ -1609,7 +1841,7 @@ Section WithMap.
   Proof.
     intros g_sig Genv Genv' p g_str env ctx db dv Hty Hext Hsig Hgenv Hstr Henv
       Hread Hc Hme Hint.
-    destruct Hty as [ e1 e2 Hty1 Hty2 | e1 e2 t Hty1 Hty2 ];
+    destruct Hty as [ e1 e2 Hty1 Hty2 | e1 e2 Hty1 Hty2 | e1 e2 t Hty1 Hty2 ];
       cbn [lower_pexpr fst snd] in Hc, Hint;
       rewrite (surjective_pairing (lower_aexpr e1)),
         (surjective_pairing (lower_aexpr e2)) in Hc, Hint;
@@ -1630,6 +1862,9 @@ Section WithMap.
     - (* PLt *)
       atomic_value_of Hv1. atomic_value_of Hv2.
       cbn [atomic_dvalue] in Hfn. cbn in Hfn. injection Hfn as <-. reflexivity.
+    - (* PWLtu *)
+      atomic_value_of Hv1. atomic_value_of Hv2.
+      cbn [atomic_dvalue] in Hfn. cbn in Hfn. injection Hfn as <-. reflexivity.
     - (* PEq *)
       erewrite compute_type_of_aexpr_agree in Hfn by eassumption.
       pose proof (type_of_aexpr_atomic _ _ _ _ Hty1) as Hat.
@@ -1637,6 +1872,7 @@ Section WithMap.
         atomic_value_of Hv1; atomic_value_of Hv2;
         cbn [atomic_dvalue] in Hfn; cbn in Hfn; injection Hfn as <-.
       + rewrite value_eqb_int. reflexivity.
+      + rewrite value_eqb_word. reflexivity.
       + rewrite value_eqb_bool. reflexivity.
       + rewrite value_eqb_string. reflexivity.
   Qed.
@@ -2558,6 +2794,30 @@ Section WithMap.
       rewrite (surjective_pairing (lower_aexpr a1)),
         (surjective_pairing (lower_aexpr a2)); cbn [snd].
       rewrite Forall_app. split; [ apply IHa1 | apply IHa2 ].
+    - (* AWAdd *)
+      rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; [ apply IHa1 | apply IHa2 ].
+    - (* AWSub *)
+      rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; [ apply IHa1 | apply IHa2 ].
+    - (* AWMul *)
+      rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; [ apply IHa1 | apply IHa2 ].
+    - (* AWAnd *)
+      rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; [ apply IHa1 | apply IHa2 ].
+    - (* AWOr *)
+      rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; [ apply IHa1 | apply IHa2 ].
+    - (* AWXor *)
+      rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; [ apply IHa1 | apply IHa2 ].
     - (* AStringConcat *)
       rewrite (surjective_pairing (lower_aexpr a1)),
         (surjective_pairing (lower_aexpr a2)); cbn [snd].
@@ -2568,7 +2828,7 @@ Section WithMap.
   Lemma lower_pexpr_hyps_range : forall g_sig Genv p n1 n2,
       Forall (clause_in_range n1 n2) (snd (lower_pexpr g_sig Genv p)).
   Proof.
-    intros g_sig Genv p n1 n2. destruct p as [a1 a2 | a1 a2];
+    intros g_sig Genv p n1 n2. destruct p as [a1 a2 | a1 a2 | a1 a2];
       cbn [lower_pexpr snd];
       rewrite (surjective_pairing (lower_aexpr a1)),
         (surjective_pairing (lower_aexpr a2)); cbn [snd];
@@ -2806,13 +3066,31 @@ Section WithMap.
     - rewrite (surjective_pairing (lower_aexpr a1)),
         (surjective_pairing (lower_aexpr a2)); cbn [snd].
       rewrite Forall_app. split; assumption.
+    - rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
+    - rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
+    - rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
+    - rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
+    - rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
+    - rewrite (surjective_pairing (lower_aexpr a1)),
+        (surjective_pairing (lower_aexpr a2)); cbn [snd].
+      rewrite Forall_app. split; assumption.
     - rewrite (surjective_pairing (lower_aexpr a)). apply IHa.
   Qed.
 
   Lemma lower_pexpr_hyps_glob : forall g_sig Genv p,
       Forall clause_is_glob (snd (lower_pexpr g_sig Genv p)).
   Proof.
-    intros g_sig Genv p. destruct p as [a1 a2 | a1 a2];
+    intros g_sig Genv p. destruct p as [a1 a2 | a1 a2 | a1 a2];
       cbn [lower_pexpr snd];
       rewrite (surjective_pairing (lower_aexpr a1)),
         (surjective_pairing (lower_aexpr a2)); cbn [snd];
@@ -3752,3 +4030,4 @@ Section WithMap.
   Qed.
 
 End WithMap.
+End WithWidth.

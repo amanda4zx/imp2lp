@@ -2,6 +2,7 @@ From imp2lp.withvarSet Require Import Intermediate Utils TargetLang.
 From Stdlib Require Import List String ZArith Lia.
 From Datalog Require Import Pftree Datalog.
 From coqutil Require Import Map.Interface.
+From imp2lp Require Value.
 
 Import ListNotations.
 
@@ -23,6 +24,7 @@ Import ListNotations.
    stages. *)
 
 Section WithContext'.
+  Context {W : Value.Width}.
   Context {context : map.map dvar dvalue} {context_ok : map.ok context}.
   Context {value_set : map.map (list dvalue) unit} {value_set_ok : map.ok value_set}.
   Context {context' : map.map var' dvalue} {context'_ok : map.ok context'}.

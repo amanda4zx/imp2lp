@@ -47,6 +47,7 @@ Import ListNotations.
    evaluated. *)
 
 Section Examples.
+  Context {W : Width}.
   Local Open Scope string_scope.
 
   Context {context : map.map dvar dvalue} {context_ok : map.ok context}.
@@ -413,7 +414,7 @@ Section Examples.
     { split; [ reflexivity | apply (res_ctx_args (DVNat 1)) ]. }
     { apply Forall2_cons.
       - split; [ reflexivity | ].
-        apply Forall2_cons; [ | apply (res_ctx_args (DVNat 1)) ].
+        apply Forall2_cons; [ | exact (res_ctx_args (DVNat 1) _) ].
         constructor. apply res_ctx_time.
       - apply Forall2_cons; [ | apply Forall2_nil ].
         split; [ reflexivity | ].
@@ -778,7 +779,7 @@ Section Examples.
     { split; [ reflexivity | apply (res_ctx_args (DVNat 1)) ]. }
     { apply Forall2_cons.
       - split; [ reflexivity | ].
-        apply Forall2_cons; [ | apply (res_ctx_args (DVNat 1)) ].
+        apply Forall2_cons; [ | exact (res_ctx_args (DVNat 1) _) ].
         constructor. apply res_ctx_time.
       - apply Forall2_cons; [ | apply Forall2_nil ].
         split; [ reflexivity | ].
@@ -1426,7 +1427,7 @@ Section Examples.
     { split; [ reflexivity | apply (res_ctx_args (DVNat 3)) ]. }
     { apply Forall2_cons.
       - split; [ reflexivity | ].
-        apply Forall2_cons; [ | apply (res_ctx_args (DVNat 3)) ].
+        apply Forall2_cons; [ | exact (res_ctx_args (DVNat 3) _) ].
         constructor. apply res_ctx_time.
       - apply Forall2_cons; [ | apply Forall2_nil ].
         split; [ reflexivity | ].

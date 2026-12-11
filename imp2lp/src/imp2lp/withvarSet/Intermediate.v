@@ -1,7 +1,8 @@
-From Stdlib Require Import String List ZArith.
+From Stdlib Require Import String List ZArith Zmod.
 From coqutil Require Import Map.Interface Eqb.
 From Datalog Require Import Pftree Datalog.
 From Datalog.Util Require Import Eqb.
+From imp2lp Require Value.   (* Require only, for the Width class; no Import, to avoid name clashes *)
 
 Import ListNotations.
 
@@ -25,9 +26,13 @@ Inductive dvar : Type :=
 
 (* ===== Values and functions ===== *)
 
+Section WithWidth.
+  Context {W : Value.Width}.
+
 Variant dvalue : Set :=
   | DVNat (n : nat)
   | DVInt (z : Z)
+  | DVWord (w : bits Value.width)
   | DVBool (b : bool)
   | DVString (s : string).
 
@@ -35,7 +40,12 @@ Variant dvalue : Set :=
    be given types in TypedDatalog *)
 Variant Bfn : Set :=
   | fn_BLit (_ : bool) | fn_Not | fn_And
-  | fn_LtZ | fn_EqZ | fn_EqB | fn_EqS.
+  | fn_LtZ | fn_EqZ | fn_EqB | fn_EqS
+  | fn_LtW | fn_EqW.         (* unsigned < ; equality *)
+
+Variant Wfn : Set :=
+  fn_WLit (_ : bits Value.width)
+  | fn_WAdd | fn_WSub | fn_WMul | fn_WAnd | fn_WOr | fn_WXor.
 
 Variant Zfn : Set :=
   fn_ZLit (_ : Z) | fn_Plus | fn_StringLength.
@@ -47,7 +57,7 @@ Variant Sfn : Set :=
   fn_SLit (_ : string) | fn_StringConcat.
 
 Variant fn : Set :=
-  fnB (_ : Bfn) | fnZ (_ : Zfn) | fnN (_ : Nfn) | fnS (_ : Sfn).
+  fnB (_ : Bfn) | fnZ (_ : Zfn) | fnN (_ : Nfn) | fnS (_ : Sfn) | fnW (_ : Wfn).
 
 Definition interp_Bfn (f : Bfn) (l : list dvalue) : option bool :=
   match f, l with
@@ -58,6 +68,8 @@ Definition interp_Bfn (f : Bfn) (l : list dvalue) : option bool :=
   | fn_EqZ, [DVInt x; DVInt y] => Some (x =? y)%Z
   | fn_EqB, [DVBool x; DVBool y] => Some (Bool.eqb x y)
   | fn_EqS, [DVString x; DVString y] => Some (x =? y)%string
+  | fn_LtW, [DVWord x; DVWord y] => Some (Zmod.to_Z x <? Zmod.to_Z y)%Z
+  | fn_EqW, [DVWord x; DVWord y] => Some (Zmod.eqb x y)
   | _, _ => None
   end.
 
@@ -66,6 +78,18 @@ Definition interp_Zfn (f : Zfn) (l : list dvalue) : option Z :=
   | fn_ZLit z, [] => Some z
   | fn_Plus, [DVInt x; DVInt y] => Some (x + y)%Z
   | fn_StringLength, [DVString x] => Some (Z.of_nat (String.length x))
+  | _, _ => None
+  end.
+
+Definition interp_Wfn (f : Wfn) (l : list dvalue) : option (bits Value.width) :=
+  match f, l with
+  | fn_WLit w, [] => Some w
+  | fn_WAdd, [DVWord x; DVWord y] => Some (Zmod.add x y)
+  | fn_WSub, [DVWord x; DVWord y] => Some (Zmod.sub x y)
+  | fn_WMul, [DVWord x; DVWord y] => Some (Zmod.mul x y)
+  | fn_WAnd, [DVWord x; DVWord y] => Some (Zmod.and x y)
+  | fn_WOr,  [DVWord x; DVWord y] => Some (Zmod.or x y)
+  | fn_WXor, [DVWord x; DVWord y] => Some (Zmod.xor x y)
   | _, _ => None
   end.
 
@@ -89,6 +113,7 @@ Definition interp_fn (f : fn) (l : list dvalue) : option dvalue :=
   | fnZ f => option_map DVInt (interp_Zfn f l)
   | fnN f => option_map DVNat (interp_Nfn f l)
   | fnS f => option_map DVString (interp_Sfn f l)
+  | fnW f => option_map DVWord (interp_Wfn f l)
   end.
 
 (* ===== Instantiating the Datalog framework ===== *)
@@ -106,6 +131,14 @@ Proof.
 Qed.
 #[local] Register Scheme Z_eqb as beq for Z.
 #[local] Register Scheme string_Eqb as beq for string.
+
+(* Eqb for words, registered so that the schemes for Wfn and dvalue reuse it *)
+#[local] Instance Zmod_eqb_ok m : Eqb_ok (@Zmod.eqb m).
+Proof.
+  intros a b. cbv [Eqb.eqb].
+  destruct (Zmod.eqb_spec a b); auto.
+Qed.
+#[local] Register Scheme Zmod.eqb as beq for Zmod.
 
 Scheme Boolean Equality for global_rel.
 #[export] Instance global_rel_eqb : Eqb global_rel := global_rel_beq.
@@ -148,6 +181,12 @@ Scheme Boolean Equality for Sfn.
 #[export] Instance Sfn_eqb_ok : Eqb_ok Sfn_eqb.
 Proof. eqb_ok. Qed.
 Register Scheme Sfn_eqb as beq for Sfn.
+
+Scheme Boolean Equality for Wfn.
+#[export] Instance Wfn_eqb : Eqb Wfn := Wfn_beq.
+#[export] Instance Wfn_eqb_ok : Eqb_ok Wfn_eqb.
+Proof. eqb_ok. Qed.
+Register Scheme Wfn_eqb as beq for Wfn.
 
 Scheme Boolean Equality for fn.
 #[export] Instance fn_eqb : Eqb fn := fn_beq.
@@ -234,3 +273,4 @@ Section WithContext.
   Definition dprog_impl (prg : dprog) : nat -> fact -> Prop :=
     dblocks_impl prg.(dprog_blks) (program.interp prg.(dprog_init) (fun _ => False)).
 End WithContext.
+End WithWidth.

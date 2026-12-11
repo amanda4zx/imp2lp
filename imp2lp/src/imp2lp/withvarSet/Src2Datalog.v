@@ -13,6 +13,9 @@ Import ListNotations.
    collecting the results upon termination. *)
 
 (* The arity of each mutable variable's relation, read off the source signature *)
+Section WithWidth.
+  Context {W : Width}.
+
 Definition arities_of (g_sig : list type) : list nat :=
   List.map (fun t => List.length (args_of_type t)) g_sig.
 
@@ -304,3 +307,4 @@ Section WithMap.
       right. cbn [ptr] in Hptr |- *. rewrite Hptr. reflexivity.
   Qed.
 End WithMap.
+End WithWidth.

@@ -1,16 +1,21 @@
-From Stdlib Require Import String ZArith List Bool Sorted Permutation.
+From Stdlib Require Import String ZArith List Bool Sorted Permutation Zmod.
 From imp2lp Require Import MyTactics.
 
 Import ListNotations.
 Open Scope list_scope.
 
 (* Fiat2 types *)
+(* No eliminators for [type] or [type_of_value]: nothing does induction on
+   them. A nested-aware one would be hand-written, as for [value] in Value.v. *)
+Unset Elimination Schemes.
 Inductive type : Type :=
 | TInt
+| TWord
 | TBool
 | TString
 | TRecord : list (string * type) -> type
 | TSet : type -> type.
+Set Elimination Schemes.
 
 Scheme Boolean Equality for type. (* creates type_beq *)
 
@@ -23,17 +28,25 @@ Inductive aexpr : Type :=
 | ALoc (x : nat)
 | ABool (b : bool)
 | AInt (n : Z)
+| AWord (n : Z) (* taken modulo 2^width *)
 | AString (s : string)
 (* | ALet (a1 : aexpr) (x : string) (a2 : aexpr) *)
 | ANot (a : aexpr)
 | AAnd (a1 a2 : aexpr)
 | APlus (a1 a2 : aexpr)
+| AWAdd (a1 a2 : aexpr)
+| AWSub (a1 a2 : aexpr)
+| AWMul (a1 a2 : aexpr)
+| AWAnd (a1 a2 : aexpr)
+| AWOr (a1 a2 : aexpr)
+| AWXor (a1 a2 : aexpr)
 | AStringConcat (a1 a2 : aexpr)
 | AStringLength (a : aexpr)
 | AAccess (x attr : string).
 
 Inductive pexpr : Type :=
 | PLt (a1 a2 : aexpr)
+| PWLtu (a1 a2 : aexpr) (* unsigned < on words *)
 | PEq (a1 a2 : aexpr).
 
 (* Record construction *)
@@ -67,9 +80,13 @@ Require Import coqutil.Tactics.case_match.
 (* Use a list to represent the store so the compilation is simpler later *)
 (* First declare all mutable variables, each annotated with its schema *)
 Record cfg_static := { sig : list type; blks : list block }.
+
+Section WithWidth.
+  Context {W : Width}.
 (* Store and an optional pointer to the next block *)
 Record cfg_dynamic := { str : list value; ptr : option nat }.
 Record cfg := { sig_blks : cfg_static; str_ptr : cfg_dynamic }.
+End WithWidth.
 
 (* Semantics *)
 Ltac destruct_String_eqb x y :=
@@ -99,12 +116,13 @@ Ltac apply_Forall_In :=
 
 Definition is_atomic_type (t : type) : Prop :=
   match t with
-  | TInt | TBool | TString => True
+  | TInt | TWord | TBool | TString => True
   | _ => False
   end.
 
 Inductive type_wf : type -> Prop :=
 | WFTInt : type_wf TInt
+| WFTWord : type_wf TWord
 | WFTBool : type_wf TBool
 | WFTString : type_wf TString
 | WFTRecord tl : NoDup (map fst tl) ->
@@ -114,8 +132,13 @@ Inductive type_wf : type -> Prop :=
 | WFTSet tl : type_wf (TRecord tl) ->
              type_wf (TSet (TRecord tl)).
 
+Section WithWidth.
+  Context {W : Width}.
+
+Unset Elimination Schemes.
 Inductive type_of_value : value -> type -> Prop :=
 | TVInt n : type_of_value (VInt n) TInt
+| TVWord w : type_of_value (VWord w) TWord
 | TVBool b : type_of_value (VBool b) TBool
 | TVString s : type_of_value (VString s) TString
 | TVRecord tl vl :
@@ -124,8 +147,11 @@ Inductive type_of_value : value -> type -> Prop :=
   type_of_value (VRecord vl) (TRecord tl)
 | TVSet l t : Forall (fun v => type_of_value v t) l ->
               type_of_value (VSet l) (TSet t).
+Set Elimination Schemes.
+End WithWidth.
 
 Section WithMap.
+  Context {W : Width}.
   Context {venv: map.map string value} {venv_ok: map.ok venv}.
   Context {tenv : map.map string type} {tenv_ok : map.ok tenv}.
 
@@ -142,6 +168,7 @@ Section WithMap.
                   end
       | ABool b => VBool b
       | AInt n => VInt n
+      | AWord n => VWord (Zmod.of_Z _ n)
       | AString s => VString s
       | ANot e => match interp_aexpr env e with
                   | VBool b => VBool (negb b)
@@ -153,6 +180,30 @@ Section WithMap.
                       end
       | APlus e1 e2 => match interp_aexpr env e1, interp_aexpr env e2 with
                        | VInt n1, VInt n2 => VInt (n1 + n2)
+                       | _, _ => default_value
+                       end
+      | AWAdd e1 e2 => match interp_aexpr env e1, interp_aexpr env e2 with
+                       | VWord w1, VWord w2 => VWord (Zmod.add w1 w2)
+                       | _, _ => default_value
+                       end
+      | AWSub e1 e2 => match interp_aexpr env e1, interp_aexpr env e2 with
+                       | VWord w1, VWord w2 => VWord (Zmod.sub w1 w2)
+                       | _, _ => default_value
+                       end
+      | AWMul e1 e2 => match interp_aexpr env e1, interp_aexpr env e2 with
+                       | VWord w1, VWord w2 => VWord (Zmod.mul w1 w2)
+                       | _, _ => default_value
+                       end
+      | AWAnd e1 e2 => match interp_aexpr env e1, interp_aexpr env e2 with
+                       | VWord w1, VWord w2 => VWord (Zmod.and w1 w2)
+                       | _, _ => default_value
+                       end
+      | AWOr e1 e2 => match interp_aexpr env e1, interp_aexpr env e2 with
+                       | VWord w1, VWord w2 => VWord (Zmod.or w1 w2)
+                       | _, _ => default_value
+                       end
+      | AWXor e1 e2 => match interp_aexpr env e1, interp_aexpr env e2 with
+                       | VWord w1, VWord w2 => VWord (Zmod.xor w1 w2)
                        | _, _ => default_value
                        end
       | AStringConcat e1 e2 => match interp_aexpr env e1, interp_aexpr env e2 with
@@ -178,6 +229,10 @@ Section WithMap.
                      | VInt n1, VInt n2 => Z.ltb n1 n2
                      | _, _ => false
                      end
+      | PWLtu e1 e2 => match interp_aexpr env e1, interp_aexpr env e2 with
+                       | VWord w1, VWord w2 => Z.ltb (Zmod.to_Z w1) (Zmod.to_Z w2)
+                       | _, _ => false
+                       end
       | PEq e1 e2 => value_eqb (interp_aexpr env e1) (interp_aexpr env e2)
       end.
 
@@ -282,6 +337,7 @@ Section WithMap.
                   type_of_aexpr Genv (ALoc x) t
     | TABool b : type_of_aexpr Genv (ABool b) TBool
     | TAInt n : type_of_aexpr Genv (AInt n) TInt
+    | TAWord n : type_of_aexpr Genv (AWord n) TWord
     | TAString s : type_of_aexpr Genv (AString s) TString
     | TANot e : type_of_aexpr Genv e TBool ->
                 type_of_aexpr Genv (ANot e) TBool
@@ -291,6 +347,24 @@ Section WithMap.
     | TAPlus e1 e2 : type_of_aexpr Genv e1 TInt ->
                      type_of_aexpr Genv e2 TInt ->
                      type_of_aexpr Genv (APlus e1 e2) TInt
+    | TAWAdd e1 e2 : type_of_aexpr Genv e1 TWord ->
+                    type_of_aexpr Genv e2 TWord ->
+                    type_of_aexpr Genv (AWAdd e1 e2) TWord
+    | TAWSub e1 e2 : type_of_aexpr Genv e1 TWord ->
+                    type_of_aexpr Genv e2 TWord ->
+                    type_of_aexpr Genv (AWSub e1 e2) TWord
+    | TAWMul e1 e2 : type_of_aexpr Genv e1 TWord ->
+                    type_of_aexpr Genv e2 TWord ->
+                    type_of_aexpr Genv (AWMul e1 e2) TWord
+    | TAWAnd e1 e2 : type_of_aexpr Genv e1 TWord ->
+                    type_of_aexpr Genv e2 TWord ->
+                    type_of_aexpr Genv (AWAnd e1 e2) TWord
+    | TAWOr e1 e2 : type_of_aexpr Genv e1 TWord ->
+                    type_of_aexpr Genv e2 TWord ->
+                    type_of_aexpr Genv (AWOr e1 e2) TWord
+    | TAWXor e1 e2 : type_of_aexpr Genv e1 TWord ->
+                    type_of_aexpr Genv e2 TWord ->
+                    type_of_aexpr Genv (AWXor e1 e2) TWord
     | TAStringConcat e1 e2 : type_of_aexpr Genv e1 TString ->
                              type_of_aexpr Genv e2 TString ->
                              type_of_aexpr Genv (AStringConcat e1 e2) TString
@@ -305,6 +379,9 @@ Section WithMap.
     | TPLt e1 e2 : type_of_aexpr Genv e1 TInt ->
                    type_of_aexpr Genv e2 TInt ->
                    well_typed_pexpr Genv (PLt e1 e2)
+    | TPWLtu e1 e2 : type_of_aexpr Genv e1 TWord ->
+                     type_of_aexpr Genv e2 TWord ->
+                     well_typed_pexpr Genv (PWLtu e1 e2)
     | TPEq e1 e2 t : type_of_aexpr Genv e1 t ->
                      type_of_aexpr Genv e2 t ->
                      well_typed_pexpr Genv (PEq e1 e2).
@@ -349,6 +426,7 @@ Section WithMap.
                   end
       | ABool _ => Success TBool
       | AInt _ => Success TInt
+      | AWord _ => Success TWord
       | AString _ => Success TString
       | ANot e => t <- type_check_aexpr Genv e;;
                   if type_beq t TBool
@@ -368,6 +446,48 @@ Section WithMap.
                             then Success TInt
                             else error:(e2 "has type" t2 "but expected an integer")
                        else error:(e1 "has type" t1 "but expected an integer")
+      | AWAdd e1 e2 => t1 <- type_check_aexpr Genv e1;;
+                      if type_beq t1 TWord
+                      then t2 <- type_check_aexpr Genv e2;;
+                           if type_beq t2 TWord
+                           then Success TWord
+                           else error:(e2 "has type" t2 "but expected a word")
+                      else error:(e1 "has type" t1 "but expected a word")
+      | AWSub e1 e2 => t1 <- type_check_aexpr Genv e1;;
+                      if type_beq t1 TWord
+                      then t2 <- type_check_aexpr Genv e2;;
+                           if type_beq t2 TWord
+                           then Success TWord
+                           else error:(e2 "has type" t2 "but expected a word")
+                      else error:(e1 "has type" t1 "but expected a word")
+      | AWMul e1 e2 => t1 <- type_check_aexpr Genv e1;;
+                      if type_beq t1 TWord
+                      then t2 <- type_check_aexpr Genv e2;;
+                           if type_beq t2 TWord
+                           then Success TWord
+                           else error:(e2 "has type" t2 "but expected a word")
+                      else error:(e1 "has type" t1 "but expected a word")
+      | AWAnd e1 e2 => t1 <- type_check_aexpr Genv e1;;
+                      if type_beq t1 TWord
+                      then t2 <- type_check_aexpr Genv e2;;
+                           if type_beq t2 TWord
+                           then Success TWord
+                           else error:(e2 "has type" t2 "but expected a word")
+                      else error:(e1 "has type" t1 "but expected a word")
+      | AWOr e1 e2 => t1 <- type_check_aexpr Genv e1;;
+                      if type_beq t1 TWord
+                      then t2 <- type_check_aexpr Genv e2;;
+                           if type_beq t2 TWord
+                           then Success TWord
+                           else error:(e2 "has type" t2 "but expected a word")
+                      else error:(e1 "has type" t1 "but expected a word")
+      | AWXor e1 e2 => t1 <- type_check_aexpr Genv e1;;
+                      if type_beq t1 TWord
+                      then t2 <- type_check_aexpr Genv e2;;
+                           if type_beq t2 TWord
+                           then Success TWord
+                           else error:(e2 "has type" t2 "but expected a word")
+                      else error:(e1 "has type" t1 "but expected a word")
       | AStringLength e => t <- type_check_aexpr Genv e;;
                            if type_beq t TString
                            then Success TInt

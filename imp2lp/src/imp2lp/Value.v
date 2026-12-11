@@ -1,12 +1,18 @@
 From Stdlib Require Import ZArith String List Sorted Permutation.
+From Stdlib Require Import Zmod.
 Require Import coqutil.Datatypes.List coqutil.Datatypes.Result.
 Require Import Std.Sorting.Mergesort.
 
+(* The width of machine words, a class so that sections can leave it implicit *)
+Class Width := width : Z.
+
 Section WithWord.
+  Context {W : Width}.
   Unset Elimination Schemes.
 
   Inductive value :=
   | VInt (z : Z)
+  | VWord (w : bits width)
   | VBool (b : bool)
   | VString (s : string)
   | VList (l : list value)
@@ -15,7 +21,7 @@ Section WithWord.
 
   Section ValueInd.
     Context (P : value -> Prop).
-    Hypothesis (f_int : forall z : Z, P (VInt z)) (f_bool : forall b : bool, P (VBool b)) (f_string : forall s : string, P (VString s))
+    Hypothesis (f_int : forall z : Z, P (VInt z)) (f_word : forall w : bits width, P (VWord w)) (f_bool : forall b : bool, P (VBool b)) (f_string : forall s : string, P (VString s))
       (f_list : forall l : list value, Forall P l -> P (VList l))
       (f_record : forall l : list (string * value), Forall (fun v => P (snd v)) l -> P (VRecord l))
       (f_set : forall l : list value, Forall P l -> P (VSet l)).
@@ -46,6 +52,7 @@ Section WithWord.
     Fixpoint value_ind (v : value) {struct v} : P v :=
       match v with
       | VInt z => f_int z
+      | VWord w => f_word w
       | VBool b => f_bool b
       | VString s => f_string s
       | VList l => f_list l (list_value_ind value_ind l)
@@ -105,6 +112,7 @@ Section WithWord.
     match a, b with
     | VInt a, VInt b =>
         Z.compare a b (* if Z.eqb a b then Eq else if Z.ltb a b then Lt else Gt *)
+    | VWord a, VWord b => Z.compare (Zmod.to_Z a) (Zmod.to_Z b)
     | VBool a, VBool b =>
         Bool.compare a b (* if Bool.eqb a b then Eq else if andb (negb a) b then Lt else Gt *)
     | VString a, VString b =>
@@ -114,6 +122,7 @@ Section WithWord.
     | VSet a, VSet b => list_compare value_compare a b
     | VBool _, _ => Lt | _, VBool _ => Gt
     | VInt _, _ => Lt | _, VInt _ => Gt
+    | VWord _, _ => Lt | _, VWord _ => Gt
     | VString _, _ => Lt | _, VString _ => Gt
     | VList _, _ => Lt | _, VList _ => Gt
     | VRecord _, _ => Lt | _, VRecord _ => Gt
@@ -166,6 +175,7 @@ Section WithWord.
   Lemma value_compare_refl : forall v : value, value_compare v v = Eq.
     induction v using value_ind; auto; intros; simpl.
     - apply Z.compare_refl.
+    - apply Z.compare_refl.
     - destruct b; trivial.
     - apply string_compare_refl.
     - induction l; auto. simpl. inversion H; subst; auto.
@@ -181,6 +191,7 @@ Section WithWord.
   Proof.
     intro u. apply (value_ind ((fun u => forall v, value_compare u v = CompOpp (value_compare v u))));
       destruct v; auto; intros; simpl.
+    - apply Z.compare_antisym.
     - apply Z.compare_antisym.
     - destruct b, b0; auto.
     - apply String.compare_antisym.
@@ -259,6 +270,7 @@ Section WithWord.
       destruct v'; simpl in *; try discriminate;
       repeat destruct_match; try discriminate; auto; f_equal.
       - apply Z.compare_eq; auto.
+      - apply Zmod.unsigned_inj, Z.compare_eq; auto.
       - destruct b, b0; try discriminate; auto.
       - apply compare_eq_iff; auto.
       - eapply list_compare_Eq_eq; eauto.
@@ -372,6 +384,7 @@ Section WithWord.
                                                value_compare v v'' = Lt.
     induction v using value_ind.
     all: destruct v', v''; simpl in *; intros; try discriminate; auto.
+    - eapply Zcompare_Lt_trans; eauto.
     - eapply Zcompare_Lt_trans; eauto.
     - destruct b, b0, b1; try discriminate; auto.
     - eapply string_compare_trans; eauto.
