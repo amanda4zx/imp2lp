@@ -1,4 +1,4 @@
-From imp2lp.withvarSet Require Import SrcLang Intermediate Utils.
+From imp2lp.withvarSet Require Import Expr SrcLang Intermediate Utils.
 From imp2lp Require Import MyTactics Value.
 From Stdlib Require Import List String ZArith Lia Zmod.
 From Datalog Require Import Pftree Datalog.
@@ -31,7 +31,7 @@ Local Coercion glob_rel : global_rel >-> Intermediate.rel.
 
 (* ===== Lowering expressions ===== *)
 
-Fixpoint lower_aexpr (e : SrcLang.aexpr) : expr * list clause :=
+Fixpoint lower_aexpr (e : Expr.aexpr) : expr * list clause :=
   match e with
   | ALoc x =>
       (expr.var (mut_var x),
@@ -110,7 +110,7 @@ Section WithMap.
   Section WithGSig.
     Context (g_sig : list type).
 
-    Definition compute_type_of_aexpr (Genv : tenv) (a : SrcLang.aexpr) : type :=
+    Definition compute_type_of_aexpr (Genv : tenv) (a : Expr.aexpr) : type :=
       match a with
       | ALoc x => match nth_error g_sig x with
                   | Some t => t
@@ -132,7 +132,7 @@ Section WithMap.
           end
       end.
 
-    Definition compute_type_of_rexpr (Genv : tenv) (r : SrcLang.rexpr) : type :=
+    Definition compute_type_of_rexpr (Genv : tenv) (r : Expr.rexpr) : type :=
       match r with
       | RRecord el =>
           TRecord (map (fun '(attr, a) => (attr, compute_type_of_aexpr Genv a)) (record_sort el))
@@ -144,7 +144,7 @@ Section WithMap.
       | _ => TInt
       end.
 
-    Fixpoint compute_type_of_expr (e : SrcLang.expr) : type :=
+    Fixpoint compute_type_of_expr (e : Expr.expr) : type :=
       match e with
       | EAtom a => compute_type_of_aexpr map.empty a
       | ELoc x => match nth_error g_sig x with
@@ -189,7 +189,7 @@ Section WithMap.
 
     (* [lower_expr' out e] gives [e]'s rules, with its result in relation
        [aux_rel out], and the first unused relation number. *)
-    Fixpoint lower_expr' (Genv : tenv) (out : nat) (e : SrcLang.expr) : (list rule * nat) :=
+    Fixpoint lower_expr' (Genv : tenv) (out : nat) (e : Expr.expr) : (list rule * nat) :=
       match e with
       | EAtom a =>
           let '(a', hyps) := lower_aexpr a in
@@ -257,13 +257,13 @@ Section WithMap.
             out')
       end.
 
-    Definition lower_expr (e : SrcLang.expr) : module :=
+    Definition lower_expr (e : Expr.expr) : module :=
       mk_module (fst (lower_expr' map.empty 0 e)).
 
     (* The arity of each auxiliary relation of the module compiled from [e],
        mirroring how [lower_expr'] allocates relation numbers.  Index [n1] is
        the module's result relation. *)
-    Fixpoint aux_arity (Genv : tenv) (n1 : nat) (e : SrcLang.expr) (a : nat) : nat :=
+    Fixpoint aux_arity (Genv : tenv) (n1 : nat) (e : Expr.expr) (a : nat) : nat :=
       let width := List.length (args_of_type (compute_type_of_expr e)) in
       match e with
       | EAtom _ | ELoc _ | EEmptySet _ => if Nat.eqb a n1 then width else 0
@@ -1880,7 +1880,7 @@ Section WithMap.
   (* ===== Lowering record construction ===== *)
 
   Lemma lower_rexpr_cols_complete :
-    forall g_sig Genv (l : list (string * SrcLang.aexpr)) (tl : list (string * type))
+    forall g_sig Genv (l : list (string * Expr.aexpr)) (tl : list (string * type))
       g_str env (ctx : context),
       Forall2 (fun ep tp => type_of_aexpr g_sig Genv (snd ep) (snd tp)) l tl ->
       Forall (fun p => is_atomic_type (snd p)) tl ->
@@ -1904,7 +1904,7 @@ Section WithMap.
   Qed.
 
   Lemma lower_rexpr_cols_hyps :
-    forall g_sig Genv (l : list (string * SrcLang.aexpr)) (tl : list (string * type))
+    forall g_sig Genv (l : list (string * Expr.aexpr)) (tl : list (string * type))
       g_str (ctx : context) db,
       Forall2 (fun ep tp => type_of_aexpr g_sig Genv (snd ep) (snd tp)) l tl ->
       str_wf g_sig g_str ->
@@ -1921,7 +1921,7 @@ Section WithMap.
   Qed.
 
   Lemma lower_rexpr_cols_sound :
-    forall g_sig Genv (l : list (string * SrcLang.aexpr)) (tl : list (string * type))
+    forall g_sig Genv (l : list (string * Expr.aexpr)) (tl : list (string * type))
       g_str env (ctx : context) db vs,
       Forall2 (fun ep tp => type_of_aexpr g_sig Genv (snd ep) (snd tp)) l tl ->
       Forall (fun p => is_atomic_type (snd p)) tl ->
@@ -1950,7 +1950,7 @@ Section WithMap.
       subst w. f_equal. apply IH; assumption.
   Qed.
 
-  Lemma lower_rexpr_concat : forall (r : SrcLang.rexpr),
+  Lemma lower_rexpr_concat : forall (r : Expr.rexpr),
       snd (lower_rexpr r) =
         flat_map (fun '(_, a) => snd (lower_aexpr a))
           (match r with RRecord l => record_sort l end).
