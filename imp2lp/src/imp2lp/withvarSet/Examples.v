@@ -243,7 +243,7 @@ Section Examples.
     {| sig_blks :=
          {| sig := [TSet (TRecord person); TSet (TRecord person)];
             blks := [ Blk [ ELoc 0;
-                            EFilter (ELoc 0) "r" [PLt (AInt 18) (AAccess "r" "age")] ]
+                            EFilter (ELoc 0) "r" [ALt (AInt 18) (AAccess "r" "age")] ]
                         FRet ] |};
        str_ptr := {| str := [VSet [mk_person 20 "amy"; mk_person 15 "bob"];
                              VSet []];
@@ -570,7 +570,7 @@ Section Examples.
          {| sig := [TSet (TRecord emp); TSet (TRecord dept); TSet (TRecord rpt)];
             blks := [ Blk [ ELoc 0; ELoc 1;
                             EJoin (ELoc 0) (ELoc 1) "p" "d"
-                              [ PEq (AAccess "p" "did") (AAccess "d" "did") ]
+                              [ AEq (AAccess "p" "did") (AAccess "d" "did") ]
                               (RRecord [ ("who", AAccess "p" "name");
                                          ("dept", AAccess "d" "dname") ]) ]
                         FRet ] |};

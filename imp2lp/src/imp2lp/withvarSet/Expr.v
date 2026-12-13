@@ -46,12 +46,10 @@ Inductive aexpr : Type :=
 | AWXor (a1 a2 : aexpr)
 | AStringConcat (a1 a2 : aexpr)
 | AStringLength (a : aexpr)
+| ALt (a1 a2 : aexpr)   (* < on ints *)
+| AWLtu (a1 a2 : aexpr) (* unsigned < on words *)
+| AEq (a1 a2 : aexpr)   (* equality on atomic values *)
 | AAccess (x attr : string).
-
-Inductive pexpr : Type :=
-| PLt (a1 a2 : aexpr)
-| PWLtu (a1 a2 : aexpr) (* unsigned < on words *)
-| PEq (a1 a2 : aexpr).
 
 (* Record construction *)
 Variant rexpr : Type :=
@@ -64,8 +62,8 @@ Inductive expr : Type :=
 | EEmptySet (l : list (string * type))
 | ESetInsert (r : rexpr) (e : expr)
 (* relational algebra *)
-| EFilter (e : expr) (x : string) (p : list pexpr) (* Select a subset of rows from table *)
-| EJoin (e1 e2 : expr) (x y : string) (p : list pexpr) (r : rexpr) (* Join two tables *)
+| EFilter (e : expr) (x : string) (ps : list aexpr) (* Select a subset of rows from table *)
+| EJoin (e1 e2 : expr) (x y : string) (ps : list aexpr) (r : rexpr) (* Join two tables *)
 | EProj (e : expr) (x : string) (r : rexpr) (* Generalized projection *).
 
 Require Import coqutil.Map.Interface coqutil.Datatypes.Result.
@@ -204,6 +202,15 @@ Section WithMap.
                            | VString s => VInt (Z.of_nat (String.length s))
                            | _ => default_value
                            end
+      | ALt e1 e2 => match interp_aexpr env e1, interp_aexpr env e2 with
+                     | VInt n1, VInt n2 => VBool (Z.ltb n1 n2)
+                     | _, _ => default_value
+                     end
+      | AWLtu e1 e2 => match interp_aexpr env e1, interp_aexpr env e2 with
+                       | VWord w1, VWord w2 => VBool (Z.ltb (Zmod.to_Z w1) (Zmod.to_Z w2))
+                       | _, _ => default_value
+                       end
+      | AEq e1 e2 => VBool (value_eqb (interp_aexpr env e1) (interp_aexpr env e2))
       | AAccess x attr => match map.get env x with
                           | Some (VRecord r) => match access_record r attr with
                                                 | Success v => v
@@ -213,17 +220,11 @@ Section WithMap.
                           end
       end.
 
-    Definition interp_pexpr (env : venv) (e : pexpr) : bool :=
-      match e with
-      | PLt e1 e2 => match interp_aexpr env e1, interp_aexpr env e2 with
-                     | VInt n1, VInt n2 => Z.ltb n1 n2
-                     | _, _ => false
-                     end
-      | PWLtu e1 e2 => match interp_aexpr env e1, interp_aexpr env e2 with
-                       | VWord w1, VWord w2 => Z.ltb (Zmod.to_Z w1) (Zmod.to_Z w2)
-                       | _, _ => false
-                       end
-      | PEq e1 e2 => value_eqb (interp_aexpr env e1) (interp_aexpr env e2)
+    (* A boolean expression used as a filter or join condition *)
+    Definition interp_guard (env : venv) (p : aexpr) : bool :=
+      match interp_aexpr env p with
+      | VBool b => b
+      | _ => false
       end.
 
     Definition interp_rexpr (env : venv) (e : rexpr) : list (string * value) :=
@@ -253,7 +254,7 @@ Section WithMap.
                           end
       | EFilter e x ps => match interp_expr e with
                           | VSet s => VSet (filter
-                                              (fun r => forallb (fun p => interp_pexpr (map.put map.empty x r) p) ps)
+                                              (fun r => forallb (fun p => interp_guard (map.put map.empty x r) p) ps)
                                               s)
                           | _ => default_value
                           end
@@ -267,7 +268,7 @@ Section WithMap.
                          flat_map
                            (fun r2 =>
                               let env' := map.put (map.put map.empty x1 r1) x2 r2 in
-                              if forallb (fun p => interp_pexpr env' p) ps
+                              if forallb (fun p => interp_guard env' p) ps
                               then [VRecord (interp_rexpr env' r)]
                               else [])
                            s2)
@@ -328,21 +329,19 @@ Section WithMap.
                              type_of_aexpr Genv (AStringConcat e1 e2) TString
     | TAStringLength e : type_of_aexpr Genv e TString ->
                          type_of_aexpr Genv (AStringLength e) TInt
+    | TALt e1 e2 : type_of_aexpr Genv e1 TInt ->
+                   type_of_aexpr Genv e2 TInt ->
+                   type_of_aexpr Genv (ALt e1 e2) TBool
+    | TAWLtu e1 e2 : type_of_aexpr Genv e1 TWord ->
+                     type_of_aexpr Genv e2 TWord ->
+                     type_of_aexpr Genv (AWLtu e1 e2) TBool
+    | TAEq e1 e2 t : type_of_aexpr Genv e1 t ->
+                     type_of_aexpr Genv e2 t ->
+                     type_of_aexpr Genv (AEq e1 e2) TBool
     | TAAccess x attr l t : map.get Genv x = Some (TRecord l) ->
                             access_record l attr = Success t ->
                             is_atomic_type t ->
                             type_of_aexpr Genv (AAccess x attr) t.
-
-    Inductive well_typed_pexpr (Genv : tenv) : pexpr -> Prop :=
-    | TPLt e1 e2 : type_of_aexpr Genv e1 TInt ->
-                   type_of_aexpr Genv e2 TInt ->
-                   well_typed_pexpr Genv (PLt e1 e2)
-    | TPWLtu e1 e2 : type_of_aexpr Genv e1 TWord ->
-                     type_of_aexpr Genv e2 TWord ->
-                     well_typed_pexpr Genv (PWLtu e1 e2)
-    | TPEq e1 e2 t : type_of_aexpr Genv e1 t ->
-                     type_of_aexpr Genv e2 t ->
-                     well_typed_pexpr Genv (PEq e1 e2).
 
     Inductive type_of_rexpr (Genv : tenv) : rexpr -> type -> Prop :=
     | TRRecord el tl : type_wf (TRecord tl) ->
@@ -361,13 +360,13 @@ Section WithMap.
                           type_of_expr e (TSet t) ->
                           type_of_expr (ESetInsert r e) (TSet t)
     | TEFilter e x ps t : type_of_expr e (TSet t) ->
-                          Forall (well_typed_pexpr (map.put map.empty x t)) ps ->
+                          Forall (fun p => type_of_aexpr (map.put map.empty x t) p TBool) ps ->
                           type_of_expr (EFilter e x ps) (TSet t)
     | TEJoin e1 e2 x1 x2 ps r t1 t2 t :
       x1 <> x2 ->
       type_of_expr e1 (TSet t1) ->
       type_of_expr e2 (TSet t2) ->
-      Forall (well_typed_pexpr (map.put (map.put map.empty x1 t1) x2 t2)) ps ->
+      Forall (fun p => type_of_aexpr (map.put (map.put map.empty x1 t1) x2 t2) p TBool) ps ->
       type_of_rexpr (map.put (map.put map.empty x1 t1) x2 t2) r t ->
       type_of_expr (EJoin e1 e2 x1 x2 ps r) (TSet t)
     | TEProj e x r t1 t2 : type_of_expr e (TSet t1) ->
@@ -457,6 +456,25 @@ Section WithMap.
                                     then Success TString
                                     else error:(e2 "has type" t2 "but expected a string")
                                else error:(e1 "has type" t1 "but expected a string")
+      | ALt e1 e2 => t1 <- type_check_aexpr Genv e1;;
+                     if type_beq t1 TInt
+                     then t2 <- type_check_aexpr Genv e2;;
+                          if type_beq t2 TInt
+                          then Success TBool
+                          else error:(e2 "has type" t2 "but expected an integer")
+                     else error:(e1 "has type" t1 "but expected an integer")
+      | AWLtu e1 e2 => t1 <- type_check_aexpr Genv e1;;
+                       if type_beq t1 TWord
+                       then t2 <- type_check_aexpr Genv e2;;
+                            if type_beq t2 TWord
+                            then Success TBool
+                            else error:(e2 "has type" t2 "but expected a word")
+                       else error:(e1 "has type" t1 "but expected a word")
+      | AEq e1 e2 => t1 <- type_check_aexpr Genv e1;;
+                     t2 <- type_check_aexpr Genv e2;;
+                     if type_beq t1 t2
+                     then Success TBool
+                     else error:(e2 "has type" t2 "but expected" t1)
       | AAccess x attr => match map.get Genv x with
                           | Some (TRecord l) => access_record l attr
                           | _ => error:("Variable" x "does not have a record type")
