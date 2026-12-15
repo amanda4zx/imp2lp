@@ -306,5 +306,31 @@ Section WithMap.
     - eapply compile_complete; [ exact Hwt | exact Hsteps | ].
       right. cbn [ptr] in Hptr |- *. rewrite Hptr. reflexivity.
   Qed.
+
+  (* The two directions together: when the program stops, the result
+     relation of a variable holds exactly the rows of its final value.  The
+     run [compile_result_sound] finds is the given one, since two runs that
+     both stop end in the same state. *)
+  Corollary compile_result_exact :
+    forall (g : cfg) (ts : nat) (g_d : cfg_dynamic) (x : nat) v,
+      well_typed_cfg g ->
+      cfg_steps (venv:=venv) g.(sig_blks) g.(str_ptr) ts = Some g_d ->
+      g_d.(ptr) = None ->
+      nth_error g_d.(str) x = Some v ->
+      forall vs,
+        program.interp (compile g) (fun _ => False)
+          (fact.normal {| normal_fact.rel := res_rel' x;
+                          normal_fact.args := vs |})
+        <-> In vs (lower_value v).
+  Proof.
+    intros g ts g_d x v Hwt Hsteps Hptr Hnth vs; split.
+    - intros Hd.
+      destruct (compile_result_sound g x vs Hwt Hd)
+        as [ts' [g_d' [v' [Hsteps' [Hptr' [Hnth' Hin]]]]]].
+      pose proof (cfg_steps_stopped_unique _ _ _ _ _ _ Hsteps Hptr Hsteps' Hptr') as <-.
+      rewrite Hnth in Hnth'; injection Hnth' as <-; exact Hin.
+    - intros Hin.
+      eapply compile_result_complete; eassumption.
+  Qed.
 End WithMap.
 End WithWidth.

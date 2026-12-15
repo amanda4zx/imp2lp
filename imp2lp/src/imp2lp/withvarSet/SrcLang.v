@@ -1,4 +1,4 @@
-From Stdlib Require Import String List Arith.
+From Stdlib Require Import String List Arith Lia.
 From imp2lp Require Import MyTactics Value.
 From imp2lp.withvarSet Require Import Expr.
 From coqutil Require Import Map.Interface Tactics.case_match.
@@ -68,6 +68,54 @@ Section WithMap.
              | None => None
              end
     end.
+
+  (* Running [t1] steps and then [t2] steps is running [t1 + t2] steps *)
+  Lemma cfg_steps_add : forall g_s g_d g_d' t1 t2,
+      cfg_steps g_s g_d t1 = Some g_d' ->
+      cfg_steps g_s g_d (t1 + t2) = cfg_steps g_s g_d' t2.
+  Proof.
+    induction t2; intros H.
+    - rewrite Nat.add_0_r; exact H.
+    - rewrite Nat.add_succ_r; cbn.
+      rewrite (IHt2 H); reflexivity.
+  Qed.
+
+  Lemma cfg_steps_trans : forall g_s g_d1 g_d2 g_d3 t1 t2,
+      cfg_steps g_s g_d1 t1 = Some g_d2 ->
+      cfg_steps g_s g_d2 t2 = Some g_d3 ->
+      cfg_steps g_s g_d1 (t1 + t2) = Some g_d3.
+  Proof.
+    intros g_s g_d1 g_d2 g_d3 t1 t2 H1 H2.
+    rewrite (cfg_steps_add _ _ _ _ _ H1); exact H2.
+  Qed.
+
+  (* A stopped CFG takes no more steps *)
+  Lemma cfg_steps_stopped : forall g_s g_d t,
+      g_d.(ptr) = None ->
+      cfg_steps g_s g_d (S t) = None.
+  Proof.
+    intros g_s g_d t Hptr.
+    induction t as [| t IH]; cbn [cfg_steps].
+    - unfold cfg_step; rewrite Hptr; reflexivity.
+    - cbn [cfg_steps] in IH; rewrite IH; reflexivity.
+  Qed.
+
+  (* Two runs from the same state that both stop end in the same state *)
+  Lemma cfg_steps_stopped_unique : forall g_s g_d t1 t2 g_d1 g_d2,
+      cfg_steps g_s g_d t1 = Some g_d1 -> g_d1.(ptr) = None ->
+      cfg_steps g_s g_d t2 = Some g_d2 -> g_d2.(ptr) = None ->
+      g_d1 = g_d2.
+  Proof.
+    intros g_s g_d t1 t2 g_d1 g_d2 H1 Hp1 H2 Hp2.
+    destruct (Nat.lt_total t1 t2) as [Hlt | [<- | Hlt]].
+    - replace t2 with (t1 + S (t2 - S t1)) in H2 by lia.
+      rewrite (cfg_steps_add _ _ _ _ _ H1), cfg_steps_stopped in H2 by exact Hp1.
+      discriminate H2.
+    - rewrite H1 in H2; injection H2 as ->; reflexivity.
+    - replace t1 with (t2 + S (t1 - S t2)) in H1 by lia.
+      rewrite (cfg_steps_add _ _ _ _ _ H2), cfg_steps_stopped in H1 by exact Hp2.
+      discriminate H1.
+  Qed.
 
   Section WithGsig.
     Context (g_sig : list type).
