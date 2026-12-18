@@ -20,9 +20,27 @@ Import ListNotations.
      (4) the facts the compiled Datalog program derives on that location's
          result relation are exactly the rows of that value:
          [compile_result_exact], which is [compile_result_sound] in one
-         direction and [compile_result_complete] in the other.
+         direction and [compile_result_complete] in the other;
+     (5) the compiled Datalog program, printed in the usual rule notation.
 
-   Words are 32 bits wide here, so that the semantics computes. *)
+   Words are 32 bits wide here, so that the semantics computes.
+
+   The printed programs were produced from [compile] by [vm_compute] and a
+   pretty-printer that is not part of this development; a raw [Compute] of
+   [compile] prints Rocq terms too large to read.  In them, T is the step
+   number, the first column of every relation except the results:
+
+     mutX(T, ...)          the rows of location X at step T
+     blkB(T)               block B of the CFG program runs at step T
+     terminate(T)          the program has stopped at step T
+     aux_bB_xX_A(T, ...)   auxiliary relation A of block B's assignment to X
+     cond_bB_A(T, ...)     auxiliary relation A of block B's branch condition
+     resX(...)             the rows of location X once the program has stopped
+
+   Vi is the variable for column i, r.a the attribute a of the row variable r,
+   and a bare attribute name a the variable for that attribute of a set's rows.
+   Words are printed in decimal, and <u is unsigned less-than.  A rule with an
+   empty body, such as aux_b0_x3_0(T, 0), holds for every value of T. *)
 
 #[local] Instance W32 : Width := 32%Z.
 
@@ -90,6 +108,90 @@ Section Examples.
     exact (compile_result_exact _ _ _ _ _ Hwf Hloc Hwt Hstr sum_final).
   Qed.
 
+  (* The compiled program, 65 rules:
+
+       % initial store and entry block, at step 0
+       blk0(0).
+       mut0(0, 10).
+       mut1(0, 0).
+       mut2(0, 0).
+       mut3(0, 7).
+
+       % block 0: acc := 0
+       mut0(T+1, V0) :- aux_b0_x0_0(T, V0), blk0(T).
+       aux_b0_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b0_x1_0(T, V0), blk0(T).
+       aux_b0_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b0_x2_0(T, V0), blk0(T).
+       aux_b0_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b0_x3_0(T, V0), blk0(T).
+       aux_b0_x3_0(T, 0).
+       blk1(T+1) :- blk0(T).
+
+       % block 1, loop entry: i := 0; h := n
+       mut0(T+1, V0) :- aux_b1_x0_0(T, V0), blk1(T).
+       aux_b1_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b1_x1_0(T, V0), blk1(T).
+       aux_b1_x1_0(T, 0).
+       mut2(T+1, V0) :- aux_b1_x2_0(T, V0), blk1(T).
+       aux_b1_x2_0(T, V0) :- mut0(T, V0).
+       mut3(T+1, V0) :- aux_b1_x3_0(T, V0), blk1(T).
+       aux_b1_x3_0(T, V3) :- mut3(T, V3).
+       blk2(T+1) :- blk1(T).
+
+       % block 2, loop test: i <u h
+       mut0(T+1, V0) :- aux_b2_x0_0(T, V0), blk2(T).
+       aux_b2_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b2_x1_0(T, V0), blk2(T).
+       aux_b2_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b2_x2_0(T, V0), blk2(T).
+       aux_b2_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b2_x3_0(T, V0), blk2(T).
+       aux_b2_x3_0(T, V3) :- mut3(T, V3).
+       cond_b2_0(T, (V1 <u V2)) :- mut1(T, V1), mut2(T, V2).
+       blk3(T+1) :- blk2(T), cond_b2_0(T, true).
+       blk5(T+1) :- blk2(T), cond_b2_0(T, false).
+
+       % block 3, loop body: acc := acc + i
+       mut0(T+1, V0) :- aux_b3_x0_0(T, V0), blk3(T).
+       aux_b3_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b3_x1_0(T, V0), blk3(T).
+       aux_b3_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b3_x2_0(T, V0), blk3(T).
+       aux_b3_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b3_x3_0(T, V0), blk3(T).
+       aux_b3_x3_0(T, (V3 + V1)) :- mut3(T, V3), mut1(T, V1).
+       blk4(T+1) :- blk3(T).
+
+       % block 4, loop increment: i := i + 1
+       mut0(T+1, V0) :- aux_b4_x0_0(T, V0), blk4(T).
+       aux_b4_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b4_x1_0(T, V0), blk4(T).
+       aux_b4_x1_0(T, (V1 + 1)) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b4_x2_0(T, V0), blk4(T).
+       aux_b4_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b4_x3_0(T, V0), blk4(T).
+       aux_b4_x3_0(T, V3) :- mut3(T, V3).
+       blk2(T+1) :- blk4(T).
+
+       % block 5: return
+       mut0(T+1, V0) :- aux_b5_x0_0(T, V0), blk5(T).
+       aux_b5_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b5_x1_0(T, V0), blk5(T).
+       aux_b5_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b5_x2_0(T, V0), blk5(T).
+       aux_b5_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b5_x3_0(T, V0), blk5(T).
+       aux_b5_x3_0(T, V3) :- mut3(T, V3).
+       terminate(T+1) :- blk5(T).
+
+       % results: each location once the program has stopped
+       res0(V0) :- mut0(T, V0), terminate(T).
+       res1(V0) :- mut1(T, V0), terminate(T).
+       res2(V0) :- mut2(T, V0), terminate(T).
+       res3(V0) :- mut3(T, V0), terminate(T).
+  *)
+
   (* ================================================================= *)
   (* Example 2: nested loops and a conditional                          *)
   (* ================================================================= *)
@@ -149,6 +251,212 @@ Section Examples.
     exact (compile_result_exact _ _ _ _ _ Hwf Hloc Hwt Hstr pairs_final_even).
   Qed.
 
+  (* The compiled program, 175 rules:
+
+       % initial store and entry block, at step 0
+       blk0(0).
+       mut0(0, 0).
+       mut1(0, 0).
+       mut2(0, 0).
+       mut3(0, 0).
+       mut4(0, 0).
+       mut5(0, 0).
+
+       % block 0: odd := 0
+       mut0(T+1, V0) :- aux_b0_x0_0(T, V0), blk0(T).
+       aux_b0_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b0_x1_0(T, V0), blk0(T).
+       aux_b0_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b0_x2_0(T, V0), blk0(T).
+       aux_b0_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b0_x3_0(T, V0), blk0(T).
+       aux_b0_x3_0(T, V3) :- mut3(T, V3).
+       mut4(T+1, V0) :- aux_b0_x4_0(T, V0), blk0(T).
+       aux_b0_x4_0(T, 0).
+       mut5(T+1, V0) :- aux_b0_x5_0(T, V0), blk0(T).
+       aux_b0_x5_0(T, V5) :- mut5(T, V5).
+       blk1(T+1) :- blk0(T).
+
+       % block 1: even := 0
+       mut0(T+1, V0) :- aux_b1_x0_0(T, V0), blk1(T).
+       aux_b1_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b1_x1_0(T, V0), blk1(T).
+       aux_b1_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b1_x2_0(T, V0), blk1(T).
+       aux_b1_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b1_x3_0(T, V0), blk1(T).
+       aux_b1_x3_0(T, V3) :- mut3(T, V3).
+       mut4(T+1, V0) :- aux_b1_x4_0(T, V0), blk1(T).
+       aux_b1_x4_0(T, V4) :- mut4(T, V4).
+       mut5(T+1, V0) :- aux_b1_x5_0(T, V0), blk1(T).
+       aux_b1_x5_0(T, 0).
+       blk2(T+1) :- blk1(T).
+
+       % block 2, outer loop entry: i := 1; h := 6
+       mut0(T+1, V0) :- aux_b2_x0_0(T, V0), blk2(T).
+       aux_b2_x0_0(T, 1).
+       mut1(T+1, V0) :- aux_b2_x1_0(T, V0), blk2(T).
+       aux_b2_x1_0(T, 6).
+       mut2(T+1, V0) :- aux_b2_x2_0(T, V0), blk2(T).
+       aux_b2_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b2_x3_0(T, V0), blk2(T).
+       aux_b2_x3_0(T, V3) :- mut3(T, V3).
+       mut4(T+1, V0) :- aux_b2_x4_0(T, V0), blk2(T).
+       aux_b2_x4_0(T, V4) :- mut4(T, V4).
+       mut5(T+1, V0) :- aux_b2_x5_0(T, V0), blk2(T).
+       aux_b2_x5_0(T, V5) :- mut5(T, V5).
+       blk3(T+1) :- blk2(T).
+
+       % block 3, outer loop test: i <u h
+       mut0(T+1, V0) :- aux_b3_x0_0(T, V0), blk3(T).
+       aux_b3_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b3_x1_0(T, V0), blk3(T).
+       aux_b3_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b3_x2_0(T, V0), blk3(T).
+       aux_b3_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b3_x3_0(T, V0), blk3(T).
+       aux_b3_x3_0(T, V3) :- mut3(T, V3).
+       mut4(T+1, V0) :- aux_b3_x4_0(T, V0), blk3(T).
+       aux_b3_x4_0(T, V4) :- mut4(T, V4).
+       mut5(T+1, V0) :- aux_b3_x5_0(T, V0), blk3(T).
+       aux_b3_x5_0(T, V5) :- mut5(T, V5).
+       cond_b3_0(T, (V0 <u V1)) :- mut0(T, V0), mut1(T, V1).
+       blk4(T+1) :- blk3(T), cond_b3_0(T, true).
+       blk11(T+1) :- blk3(T), cond_b3_0(T, false).
+
+       % block 4, inner loop entry: j := 0; h2 := i
+       mut0(T+1, V0) :- aux_b4_x0_0(T, V0), blk4(T).
+       aux_b4_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b4_x1_0(T, V0), blk4(T).
+       aux_b4_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b4_x2_0(T, V0), blk4(T).
+       aux_b4_x2_0(T, 0).
+       mut3(T+1, V0) :- aux_b4_x3_0(T, V0), blk4(T).
+       aux_b4_x3_0(T, V0) :- mut0(T, V0).
+       mut4(T+1, V0) :- aux_b4_x4_0(T, V0), blk4(T).
+       aux_b4_x4_0(T, V4) :- mut4(T, V4).
+       mut5(T+1, V0) :- aux_b4_x5_0(T, V0), blk4(T).
+       aux_b4_x5_0(T, V5) :- mut5(T, V5).
+       blk5(T+1) :- blk4(T).
+
+       % block 5, inner loop test: j <u h2
+       mut0(T+1, V0) :- aux_b5_x0_0(T, V0), blk5(T).
+       aux_b5_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b5_x1_0(T, V0), blk5(T).
+       aux_b5_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b5_x2_0(T, V0), blk5(T).
+       aux_b5_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b5_x3_0(T, V0), blk5(T).
+       aux_b5_x3_0(T, V3) :- mut3(T, V3).
+       mut4(T+1, V0) :- aux_b5_x4_0(T, V0), blk5(T).
+       aux_b5_x4_0(T, V4) :- mut4(T, V4).
+       mut5(T+1, V0) :- aux_b5_x5_0(T, V0), blk5(T).
+       aux_b5_x5_0(T, V5) :- mut5(T, V5).
+       cond_b5_0(T, (V2 <u V3)) :- mut2(T, V2), mut3(T, V3).
+       blk6(T+1) :- blk5(T), cond_b5_0(T, true).
+       blk10(T+1) :- blk5(T), cond_b5_0(T, false).
+
+       % block 6: if (i + j) & 1 = 1
+       mut0(T+1, V0) :- aux_b6_x0_0(T, V0), blk6(T).
+       aux_b6_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b6_x1_0(T, V0), blk6(T).
+       aux_b6_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b6_x2_0(T, V0), blk6(T).
+       aux_b6_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b6_x3_0(T, V0), blk6(T).
+       aux_b6_x3_0(T, V3) :- mut3(T, V3).
+       mut4(T+1, V0) :- aux_b6_x4_0(T, V0), blk6(T).
+       aux_b6_x4_0(T, V4) :- mut4(T, V4).
+       mut5(T+1, V0) :- aux_b6_x5_0(T, V0), blk6(T).
+       aux_b6_x5_0(T, V5) :- mut5(T, V5).
+       cond_b6_0(T, (((V0 + V2) & 1) == 1)) :- mut0(T, V0), mut2(T, V2).
+       blk7(T+1) :- blk6(T), cond_b6_0(T, true).
+       blk8(T+1) :- blk6(T), cond_b6_0(T, false).
+
+       % block 7, then: odd := odd + 1
+       mut0(T+1, V0) :- aux_b7_x0_0(T, V0), blk7(T).
+       aux_b7_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b7_x1_0(T, V0), blk7(T).
+       aux_b7_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b7_x2_0(T, V0), blk7(T).
+       aux_b7_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b7_x3_0(T, V0), blk7(T).
+       aux_b7_x3_0(T, V3) :- mut3(T, V3).
+       mut4(T+1, V0) :- aux_b7_x4_0(T, V0), blk7(T).
+       aux_b7_x4_0(T, (V4 + 1)) :- mut4(T, V4).
+       mut5(T+1, V0) :- aux_b7_x5_0(T, V0), blk7(T).
+       aux_b7_x5_0(T, V5) :- mut5(T, V5).
+       blk9(T+1) :- blk7(T).
+
+       % block 8, else: even := even + 1
+       mut0(T+1, V0) :- aux_b8_x0_0(T, V0), blk8(T).
+       aux_b8_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b8_x1_0(T, V0), blk8(T).
+       aux_b8_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b8_x2_0(T, V0), blk8(T).
+       aux_b8_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b8_x3_0(T, V0), blk8(T).
+       aux_b8_x3_0(T, V3) :- mut3(T, V3).
+       mut4(T+1, V0) :- aux_b8_x4_0(T, V0), blk8(T).
+       aux_b8_x4_0(T, V4) :- mut4(T, V4).
+       mut5(T+1, V0) :- aux_b8_x5_0(T, V0), blk8(T).
+       aux_b8_x5_0(T, (V5 + 1)) :- mut5(T, V5).
+       blk9(T+1) :- blk8(T).
+
+       % block 9, inner loop increment: j := j + 1
+       mut0(T+1, V0) :- aux_b9_x0_0(T, V0), blk9(T).
+       aux_b9_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b9_x1_0(T, V0), blk9(T).
+       aux_b9_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b9_x2_0(T, V0), blk9(T).
+       aux_b9_x2_0(T, (V2 + 1)) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b9_x3_0(T, V0), blk9(T).
+       aux_b9_x3_0(T, V3) :- mut3(T, V3).
+       mut4(T+1, V0) :- aux_b9_x4_0(T, V0), blk9(T).
+       aux_b9_x4_0(T, V4) :- mut4(T, V4).
+       mut5(T+1, V0) :- aux_b9_x5_0(T, V0), blk9(T).
+       aux_b9_x5_0(T, V5) :- mut5(T, V5).
+       blk5(T+1) :- blk9(T).
+
+       % block 10, outer loop increment: i := i + 1
+       mut0(T+1, V0) :- aux_b10_x0_0(T, V0), blk10(T).
+       aux_b10_x0_0(T, (V0 + 1)) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b10_x1_0(T, V0), blk10(T).
+       aux_b10_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b10_x2_0(T, V0), blk10(T).
+       aux_b10_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b10_x3_0(T, V0), blk10(T).
+       aux_b10_x3_0(T, V3) :- mut3(T, V3).
+       mut4(T+1, V0) :- aux_b10_x4_0(T, V0), blk10(T).
+       aux_b10_x4_0(T, V4) :- mut4(T, V4).
+       mut5(T+1, V0) :- aux_b10_x5_0(T, V0), blk10(T).
+       aux_b10_x5_0(T, V5) :- mut5(T, V5).
+       blk3(T+1) :- blk10(T).
+
+       % block 11: return
+       mut0(T+1, V0) :- aux_b11_x0_0(T, V0), blk11(T).
+       aux_b11_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b11_x1_0(T, V0), blk11(T).
+       aux_b11_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0) :- aux_b11_x2_0(T, V0), blk11(T).
+       aux_b11_x2_0(T, V2) :- mut2(T, V2).
+       mut3(T+1, V0) :- aux_b11_x3_0(T, V0), blk11(T).
+       aux_b11_x3_0(T, V3) :- mut3(T, V3).
+       mut4(T+1, V0) :- aux_b11_x4_0(T, V0), blk11(T).
+       aux_b11_x4_0(T, V4) :- mut4(T, V4).
+       mut5(T+1, V0) :- aux_b11_x5_0(T, V0), blk11(T).
+       aux_b11_x5_0(T, V5) :- mut5(T, V5).
+       terminate(T+1) :- blk11(T).
+
+       % results: each location once the program has stopped
+       res0(V0) :- mut0(T, V0), terminate(T).
+       res1(V0) :- mut1(T, V0), terminate(T).
+       res2(V0) :- mut2(T, V0), terminate(T).
+       res3(V0) :- mut3(T, V0), terminate(T).
+       res4(V0) :- mut4(T, V0), terminate(T).
+       res5(V0) :- mut5(T, V0), terminate(T).
+  *)
+
   (* ================================================================= *)
   (* Example 3: building a table in a loop, then filtering it           *)
   (* ================================================================= *)
@@ -195,4 +503,90 @@ Section Examples.
     destruct squares_hyps as (Hwf & Hloc & Hwt & Hstr).
     exact (compile_result_exact _ _ _ _ _ Hwf Hloc Hwt Hstr squares_final).
   Qed.
+
+  (* The compiled program, 67 rules:
+
+       % initial store and entry block, at step 0
+       blk0(0).
+       mut0(0, 0).
+       mut1(0, 0).
+
+       % block 0, loop entry: i := 0; h := 5
+       mut0(T+1, V0) :- aux_b0_x0_0(T, V0), blk0(T).
+       aux_b0_x0_0(T, 0).
+       mut1(T+1, V0) :- aux_b0_x1_0(T, V0), blk0(T).
+       aux_b0_x1_0(T, 5).
+       mut2(T+1, V0, V1) :- aux_b0_x2_0(T, V0, V1), blk0(T).
+       aux_b0_x2_0(T, n, sq) :- mut2(T, n, sq).
+       mut3(T+1, V0, V1) :- aux_b0_x3_0(T, V0, V1), blk0(T).
+       aux_b0_x3_0(T, n, sq) :- mut3(T, n, sq).
+       blk1(T+1) :- blk0(T).
+
+       % block 1, loop test: i <u h
+       mut0(T+1, V0) :- aux_b1_x0_0(T, V0), blk1(T).
+       aux_b1_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b1_x1_0(T, V0), blk1(T).
+       aux_b1_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0, V1) :- aux_b1_x2_0(T, V0, V1), blk1(T).
+       aux_b1_x2_0(T, n, sq) :- mut2(T, n, sq).
+       mut3(T+1, V0, V1) :- aux_b1_x3_0(T, V0, V1), blk1(T).
+       aux_b1_x3_0(T, n, sq) :- mut3(T, n, sq).
+       cond_b1_0(T, (V0 <u V1)) :- mut0(T, V0), mut1(T, V1).
+       blk2(T+1) :- blk1(T), cond_b1_0(T, true).
+       blk4(T+1) :- blk1(T), cond_b1_0(T, false).
+
+       % block 2, loop body: squares := insert {n: i, sq: i * i} into squares
+       mut0(T+1, V0) :- aux_b2_x0_0(T, V0), blk2(T).
+       aux_b2_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b2_x1_0(T, V0), blk2(T).
+       aux_b2_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0, V1) :- aux_b2_x2_0(T, V0, V1), blk2(T).
+       aux_b2_x2_0(T, V0, (V0 * V0)) :- mut0(T, V0), mut0(T, V0), mut0(T, V0).
+       aux_b2_x2_0(T, n, sq) :- aux_b2_x2_1(T, n, sq).
+       aux_b2_x2_1(T, n, sq) :- mut2(T, n, sq).
+       mut3(T+1, V0, V1) :- aux_b2_x3_0(T, V0, V1), blk2(T).
+       aux_b2_x3_0(T, n, sq) :- mut3(T, n, sq).
+       blk3(T+1) :- blk2(T).
+
+       % block 3, loop increment: i := i + 1
+       mut0(T+1, V0) :- aux_b3_x0_0(T, V0), blk3(T).
+       aux_b3_x0_0(T, (V0 + 1)) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b3_x1_0(T, V0), blk3(T).
+       aux_b3_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0, V1) :- aux_b3_x2_0(T, V0, V1), blk3(T).
+       aux_b3_x2_0(T, n, sq) :- mut2(T, n, sq).
+       mut3(T+1, V0, V1) :- aux_b3_x3_0(T, V0, V1), blk3(T).
+       aux_b3_x3_0(T, n, sq) :- mut3(T, n, sq).
+       blk1(T+1) :- blk3(T).
+
+       % block 4: small := filter r from squares where r.sq <u 10
+       mut0(T+1, V0) :- aux_b4_x0_0(T, V0), blk4(T).
+       aux_b4_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b4_x1_0(T, V0), blk4(T).
+       aux_b4_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0, V1) :- aux_b4_x2_0(T, V0, V1), blk4(T).
+       aux_b4_x2_0(T, n, sq) :- mut2(T, n, sq).
+       mut3(T+1, V0, V1) :- aux_b4_x3_0(T, V0, V1), blk4(T).
+       aux_b4_x3_0(T, r.n, r.sq) :- aux_b4_x3_2(T, r.n, r.sq), aux_b4_x3_1(T, (r.sq <u 10)).
+       aux_b4_x3_1(T, true).
+       aux_b4_x3_2(T, n, sq) :- mut2(T, n, sq).
+       blk5(T+1) :- blk4(T).
+
+       % block 5: return
+       mut0(T+1, V0) :- aux_b5_x0_0(T, V0), blk5(T).
+       aux_b5_x0_0(T, V0) :- mut0(T, V0).
+       mut1(T+1, V0) :- aux_b5_x1_0(T, V0), blk5(T).
+       aux_b5_x1_0(T, V1) :- mut1(T, V1).
+       mut2(T+1, V0, V1) :- aux_b5_x2_0(T, V0, V1), blk5(T).
+       aux_b5_x2_0(T, n, sq) :- mut2(T, n, sq).
+       mut3(T+1, V0, V1) :- aux_b5_x3_0(T, V0, V1), blk5(T).
+       aux_b5_x3_0(T, n, sq) :- mut3(T, n, sq).
+       terminate(T+1) :- blk5(T).
+
+       % results: each location once the program has stopped
+       res0(V0) :- mut0(T, V0), terminate(T).
+       res1(V0) :- mut1(T, V0), terminate(T).
+       res2(V0, V1) :- mut2(T, V0, V1), terminate(T).
+       res3(V0, V1) :- mut3(T, V0, V1), terminate(T).
+  *)
 End Examples.
